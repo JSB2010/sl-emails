@@ -15,6 +15,16 @@
   };
   const EMPTY_PREVIEW = "<!DOCTYPE html><html><body style=\"font-family:Arial,sans-serif;padding:32px;color:#4a607c;\">Preview not generated yet.</body></html>";
   const DEFAULT_SEND_TIME = "16:00";
+  // [change type, group heading, summary phrase for one, summary phrase for several]
+  const SOURCE_CHANGE_GROUPS = [
+    ["added", "New", "new", "new"],
+    ["removed", "No longer listed (hidden)", "no longer listed", "no longer listed"],
+    ["restored", "Back on the calendar", "back on the calendar", "back on the calendar"],
+    ["status_changed", "Status changed", "status change", "status changes"],
+    ["date_changed", "Date changed", "date change", "date changes"],
+    ["time_changed", "Time changed", "time change", "time changes"],
+    ["location_changed", "Location changed", "location change", "location changes"],
+  ];
   const AUDIENCES = ["middle-school", "upper-school"];
 
   const state = {
@@ -27,6 +37,7 @@
     dirty: false,
     editorialAudience: "middle-school",
     expandedEventIds: new Set(),
+    collapsedSourceRefresh: "",
     filters: {
       query: "",
       source: "all",
@@ -74,6 +85,7 @@
     clearFiltersBtn: document.getElementById("clear-event-filters"),
     filteredCount: document.getElementById("filtered-count"),
     tbody: document.getElementById("events-tbody"),
+    sourceChanges: document.getElementById("source-changes"),
     flash: document.getElementById("flash"),
     weekSummary: document.getElementById("week-summary"),
     stateBanner: document.getElementById("state-banner"),
@@ -613,6 +625,9 @@
     if (message) parts.push(message);
     if (activity.source_summary && Number(activity.source_summary.total_events || 0) > 0) {
       parts.push(`${Number(activity.source_summary.total_events || 0)} imported events`);
+    }
+    if (activity.change_counts && typeof activity.change_counts === "object") {
+      parts.push(sourceChangeCountsText(activity.change_counts) || "no source changes");
     }
     if (Array.isArray(activity.source_health)) {
       const failedSources = activity.source_health
@@ -1163,6 +1178,8 @@
 
   function rowMarkup(event, index) {
     const isHidden = event.status === "hidden";
+    const removedFromSource = Boolean(event.metadata?.removed_from_source);
+    const sourceStatus = String(event.metadata?.source_status || "").trim();
     const audienceChoice = audienceChoiceForEvent(event);
     const summarySubtitle = [formatEventDate(event), event.time_text || "TBA", event.location || "On Campus"].filter(Boolean).join(" · ");
     const isExpanded = state.expandedEventIds.has(event.id);
@@ -1175,6 +1192,8 @@
                 <span class="source-pill ${sourceClass(event.source)}">${escapeHtml(event.source)}</span>
                 <span class="kind-pill">${escapeHtml(event.kind)}</span>
                 <span class="visibility-pill ${isHidden ? "visibility-pill-hidden" : ""}">${isHidden ? "Hidden" : "Visible"}</span>
+                ${removedFromSource ? "<span class=\"source-flag-pill\" title=\"No longer on the source calendar for this week\">Not in source</span>" : ""}
+                ${sourceStatus ? `<span class="source-flag-pill" title="Status on the source calendar">${escapeHtml(sourceStatus)}</span>` : ""}
               </div>
               <p class="event-summary-line"><strong>${escapeHtml(event.title || "Untitled")}</strong>${escapeHtml(event.subtitle || event.category || "")}</p>
               <p class="event-summary-subline">${escapeHtml(summarySubtitle)}</p>
@@ -1271,6 +1290,64 @@
     els.tbody.innerHTML = rows.map(({ event, index }) => rowMarkup(event, index)).join("");
   }
 
+  function lastSourceRefresh(week) {
+    const report = week?.metadata?.source_sync?.last_refresh;
+    return report && typeof report === "object" && Array.isArray(report.items) ? report : null;
+  }
+
+  function sourceChangeCountsText(counts) {
+    return SOURCE_CHANGE_GROUPS
+      .filter(([type]) => Number(counts?.[type] || 0) > 0)
+      .map(([type, , one, several]) => `${Number(counts[type])} ${Number(counts[type]) === 1 ? one : several}`)
+      .join(", ");
+  }
+
+  function formatRefreshTime(value) {
+    const date = new Date(String(value || ""));
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  }
+
+  function renderSourceChanges() {
+    if (!els.sourceChanges) return;
+    const report = lastSourceRefresh(state.week);
+    if (!report) {
+      els.sourceChanges.hidden = true;
+      els.sourceChanges.innerHTML = "";
+      return;
+    }
+
+    const when = formatRefreshTime(report.refreshed_at);
+    els.sourceChanges.hidden = false;
+    if (!report.items.length) {
+      els.sourceChanges.innerHTML = `<p class="source-changes-empty">No source changes from the last refresh${when ? ` (${escapeHtml(when)})` : ""}.</p>`;
+      return;
+    }
+
+    const groups = SOURCE_CHANGE_GROUPS.map(([type, heading]) => {
+      const items = report.items.filter((item) => item && item.type === type);
+      if (!items.length) return "";
+      return `
+        <section class="source-changes-group">
+          <p class="field-group-label">${escapeHtml(heading)} (${items.length})</p>
+          <ul>
+            ${items.map((item) => `<li><strong>${escapeHtml(item.label)}</strong><span>${escapeHtml(item.detail)}</span></li>`).join("")}
+          </ul>
+        </section>
+      `;
+    }).join("");
+    const isOpen = state.collapsedSourceRefresh !== report.refreshed_at;
+    els.sourceChanges.innerHTML = `
+      <details class="source-changes-card" data-refreshed-at="${escapeHtml(report.refreshed_at || "")}" ${isOpen ? "open" : ""}>
+        <summary>
+          <strong>Changes from last refresh</strong>
+          <span class="source-changes-meta">${escapeHtml([when, sourceChangeCountsText(report.counts)].filter(Boolean).join(" · "))}</span>
+        </summary>
+        <div class="source-changes-groups">${groups}</div>
+      </details>
+    `;
+  }
+
   function renderActionState() {
     const week = state.week;
     const isSent = Boolean(week?.sent?.sent);
@@ -1303,6 +1380,7 @@
     renderMeta();
     renderFilters();
     renderRows();
+    renderSourceChanges();
     renderPreview();
     renderStatus();
     renderRequests();
@@ -1488,10 +1566,18 @@
     const hasExistingDraft = Boolean(state.week.events?.length);
     const isApproved = Boolean(state.week.approval?.approved);
     const confirmationMessage = hasExistingDraft
-      ? "Refresh imported source events for this week? Custom events, editorial copy, delivery timing, and subject lines will be kept, but imported rows and their direct edits will be replaced and approval will reset."
+      ? "Refresh imported events for this week? Your edits are kept: hidden rows, descriptions, links, audiences, and any date, time, or location fixes. New events are added, events no longer on the source calendar are hidden and flagged, and approval will reset."
       : "Fetch source events and create the weekly draft for this week?";
     if (hasExistingDraft && typeof window.confirm === "function" && !window.confirm(confirmationMessage)) {
       return;
+    }
+    if (state.dirty) {
+      // Save first so unsaved edits take part in the merge instead of being discarded.
+      try {
+        await saveWeek({ silent: true });
+      } catch (error) {
+        return;
+      }
     }
 
     setButtonBusy(els.createBtn, true);
@@ -1504,10 +1590,11 @@
       const summary = saved.source_summary || {};
       const importedCount = Number(summary.total_events || 0);
       if (saved.action === "refreshed") {
+        const changeText = sourceChangeCountsText(saved.changes?.counts);
+        state.collapsedSourceRefresh = "";
+        renderSourceChanges();
         setFlash(
-          isApproved
-            ? `Source events refreshed. ${importedCount} imported events reloaded and approval reset.`
-            : `Source events refreshed. ${importedCount} imported events reloaded; custom events and editorial content were kept.`,
+          `Events refreshed${changeText ? `: ${changeText}` : " with no source changes"}. Your edits were kept${isApproved ? " and approval was reset" : ""}.`,
         );
       } else {
         setFlash(`Created weekly draft with ${importedCount} imported events.`);
@@ -2009,6 +2096,11 @@
     els.loadPastWeeks.addEventListener("click", () => selectWeek(isoDate(addDays(parseIsoDate(state.weekId), -7))));
     els.loadFutureWeeks.addEventListener("click", () => selectWeek(isoDate(addDays(parseIsoDate(state.weekId), 7))));
     els.createBtn.addEventListener("click", createDraftFromSource);
+    els.sourceChanges?.addEventListener("toggle", (event) => {
+      const card = event.target.closest?.(".source-changes-card");
+      if (!card) return;
+      state.collapsedSourceRefresh = card.open ? "" : String(card.dataset.refreshedAt || "");
+    }, true);
     els.saveBtn.addEventListener("click", () => saveWeek());
     els.previewBtn.addEventListener("click", () => previewWeek());
     els.approveBtn.addEventListener("click", approveWeek);

@@ -48,6 +48,7 @@ function buildHarness(options = {}) {
     send_time: '16:00',
   };
   const ingestWeekDelivery = options.ingestWeekDelivery || senderDelivery;
+  const ingestChanges = options.ingestChanges;
   const backendState = {
     sent: options.sent || { sent: false, sent_at: '', sent_by: '', sending: false, sending_at: '', sending_by: '' },
     finalizeAttempts: 0,
@@ -203,6 +204,7 @@ function buildHarness(options = {}) {
               total_events: backendState.ingestAction === 'created' ? 3 : 0,
             },
             week: { week_id: backendState.weekId, delivery: ingestWeekDelivery },
+            ...(ingestChanges ? { changes: ingestChanges } : {}),
           });
         }
 
@@ -744,4 +746,40 @@ test('dispatcher sends both emails when rendered_occurrence_count is absent from
   // A missing rendered_occurrence_count must NOT silently suppress sending.
   assert.equal(harness.deliveries.length, 2);
   assert.equal(harness.backendState.sent.sent, true);
+});
+
+test('sunday review email lists source changes after a refresh', () => {
+  const harness = buildHarness({
+    ingestAction: 'refreshed',
+    ingestChanges: {
+      total: 3,
+      counts: { added: 1, removed: 1, time_changed: 1 },
+      items: [
+        { type: 'time_changed', label: 'Basketball - Varsity vs. <Kent> · Tue Mar 10', detail: '4:00 PM → 5:30 PM; kept your edit (6:00 PM)' },
+        { type: 'added', label: 'Spring Concert · Wed Mar 11', detail: '7:00 PM · PAC' },
+        { type: 'removed', label: 'Golf - Varsity · Thu Mar 12', detail: 'No longer on the source calendar for this week; hidden' },
+      ],
+    },
+  });
+
+  harness.exports.runSundayDraftCycle();
+
+  assert.equal(harness.adminEmails.length, 1);
+  const [email] = harness.adminEmails;
+  assert.match(email.subject, /refreshed sports email draft for 2026-03-09 \(3 changes\)/i);
+  assert.match(email.body, /New \(1\)\n- Spring Concert · Wed Mar 11: 7:00 PM · PAC/);
+  assert.match(email.body, /Time changed \(1\)\n- Basketball - Varsity vs\. <Kent> · Tue Mar 10: 4:00 PM → 5:30 PM; kept your edit \(6:00 PM\)/);
+  assert.ok(email.body.indexOf('New (1)') < email.body.indexOf('Time changed (1)'));
+  assert.match(email.htmlBody, /vs\. &lt;Kent&gt;/);
+  assert.doesNotMatch(email.htmlBody, /<Kent>/);
+  assert.match(email.htmlBody, /No longer listed/);
+});
+
+test('sunday review email says so when a refresh found no source changes', () => {
+  const harness = buildHarness({ ingestAction: 'refreshed', ingestChanges: { total: 0, counts: {}, items: [] } });
+
+  harness.exports.runSundayDraftCycle();
+
+  assert.match(harness.adminEmails[0].subject, /refreshed sports email draft for 2026-03-09$/i);
+  assert.match(harness.adminEmails[0].body, /No changes on the source calendars/);
 });

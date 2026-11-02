@@ -28,6 +28,8 @@ class PosterEvent:
     opponent: str = ""
     is_home: bool = True
     metadata: dict[str, Any] = field(default_factory=dict)
+    source_id: str = ""
+    end_date: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -75,7 +77,59 @@ def poster_event_from_dict(payload: dict[str, Any]) -> PosterEvent:
         opponent=str(payload.get("opponent", "")).strip(),
         is_home=bool(payload.get("is_home", True)),
         metadata=payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {},
+        source_id=str(payload.get("source_id", "")).strip(),
+        end_date=str(payload.get("end_date", "")).strip(),
     )
+
+
+def _short_hash(*parts: str) -> str:
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def stable_source_id(source: str, explicit: str = "", *, title: str, opponent: str = "", start_date: str) -> str:
+    """Identity of an imported event that survives time and location changes.
+
+    Scrapers supply the feed's own ID ("athletics:<occurid>", "arts:<uid>"). When a row has
+    none, fall back to a key that leaves out time and location so a reschedule within the
+    same day is still the same event.
+    """
+    explicit = str(explicit or "").strip()
+    if explicit:
+        return explicit
+    return f"{source}:key:{_short_hash(source, title.strip().casefold(), opponent.strip().casefold(), start_date)}"
+
+
+def event_id_for_source_id(source_id: str) -> str:
+    return _short_hash(source_id)
+
+
+def dedupe_source_ids(payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Suffix repeated source IDs (#2, #3) so fallback keys for doubleheaders stay distinct."""
+    seen: dict[str, int] = {}
+    for payload in payloads:
+        source_id = payload["source_id"]
+        seen[source_id] = seen.get(source_id, 0) + 1
+        if seen[source_id] > 1:
+            payload["source_id"] = f"{source_id}#{seen[source_id]}"
+            payload["id"] = event_id_for_source_id(payload["source_id"])
+    return payloads
+
+
+def _source_end_date(event: Any, start_date: str) -> str:
+    end_date = event_date_for_sort(str(getattr(event, "end_date", "") or ""))
+    if end_date == date.max or end_date.isoformat() < start_date:
+        return start_date
+    return end_date.isoformat()
+
+
+def athletics_source_metadata(event: Any) -> dict[str, Any]:
+    """Scraper extras (occurrence IDs, the status cell) worth keeping on the weekly event."""
+    extras = getattr(event, "source_metadata", None)
+    metadata = {key: value for key, value in (extras if isinstance(extras, dict) else {}).items() if value}
+    source_status = str(getattr(event, "source_status", "") or "").strip()
+    if source_status:
+        metadata["source_status"] = source_status
+    return metadata
 
 
 def priority_from_source_event(event: Any, is_varsity_game: Callable[[str], bool]) -> int:
@@ -106,18 +160,18 @@ def source_event_to_weekly_event_payload(
     config = event.get_sport_config() if hasattr(event, "get_sport_config") else {}
     accent = config.get("accent_color") or config.get("border_color") or SOURCE_ACCENTS["athletics"]
 
+    start_date = normalize_to_iso_date(getattr(event, "date", ""))
+    end_date = _source_end_date(event, start_date)
+
     if event_type == "arts":
         title = getattr(event, "title", "Untitled Event")
         category = getattr(event, "category", "arts")
-        unique_key = "|".join(
-            [event_type, title, getattr(event, "date", ""), getattr(event, "time", ""), getattr(event, "location", ""), category, school_bucket]
-        )
-        event_id = hashlib.sha1(unique_key.encode("utf-8")).hexdigest()[:16]
+        source_id = stable_source_id("arts", getattr(event, "source_id", ""), title=title, start_date=start_date)
         return {
-            "id": event_id,
+            "id": event_id_for_source_id(source_id),
             "title": title,
-            "start_date": normalize_to_iso_date(getattr(event, "date", "")),
-            "end_date": normalize_to_iso_date(getattr(event, "date", "")),
+            "start_date": start_date,
+            "end_date": end_date,
             "time_text": getattr(event, "time", "TBA"),
             "location": getattr(event, "location", "On Campus"),
             "category": category.title(),
@@ -131,7 +185,7 @@ def source_event_to_weekly_event_payload(
             "badge": "EVENT",
             "priority": 4,
             "accent": accent,
-            "source_id": event_id,
+            "source_id": source_id,
             "status": "active",
             "team": getattr(event, "team", title),
             "opponent": "",
@@ -149,15 +203,12 @@ def source_event_to_weekly_event_payload(
     opponent = getattr(event, "opponent", "TBA")
     is_home = bool(getattr(event, "is_home", False))
     sport = getattr(event, "sport", "Athletics")
-    unique_key = "|".join(
-        [event_type, team, opponent, getattr(event, "date", ""), getattr(event, "time", ""), getattr(event, "location", ""), str(is_home), sport, school_bucket]
-    )
-    event_id = hashlib.sha1(unique_key.encode("utf-8")).hexdigest()[:16]
+    source_id = stable_source_id("athletics", getattr(event, "source_id", ""), title=team, opponent=opponent, start_date=start_date)
     return {
-        "id": event_id,
+        "id": event_id_for_source_id(source_id),
         "title": team,
-        "start_date": normalize_to_iso_date(getattr(event, "date", "")),
-        "end_date": normalize_to_iso_date(getattr(event, "date", "")),
+        "start_date": start_date,
+        "end_date": end_date,
         "time_text": getattr(event, "time", "TBA"),
         "location": getattr(event, "location", "Location TBA"),
         "category": (sport or "Athletics").title(),
@@ -171,7 +222,7 @@ def source_event_to_weekly_event_payload(
         "badge": "HOME" if is_home else "AWAY",
         "priority": priority_from_source_event(event, is_varsity_game),
         "accent": accent,
-        "source_id": event_id,
+        "source_id": source_id,
         "status": "active",
         "team": team,
         "opponent": opponent,
@@ -180,6 +231,7 @@ def source_event_to_weekly_event_payload(
             "school_bucket": school_bucket,
             "source_type": "game",
             "sport": sport,
+            **athletics_source_metadata(event),
         },
         "created_at": timestamp,
         "updated_at": timestamp,
@@ -188,6 +240,8 @@ def source_event_to_weekly_event_payload(
 
 def source_event_to_poster_event(source_event: Any, is_varsity_game: Callable[[str], bool]) -> PosterEvent:
     event_type = getattr(source_event, "event_type", "game")
+    start_date = normalize_to_iso_date(getattr(source_event, "date", ""))
+    end_date = _source_end_date(source_event, start_date)
     if event_type == "arts":
         title = getattr(source_event, "title", "Untitled Event")
         category = getattr(source_event, "category", "arts")
@@ -195,7 +249,9 @@ def source_event_to_poster_event(source_event: Any, is_varsity_game: Callable[[s
         return PosterEvent(
             title=title,
             subtitle=category.title(),
-            date=normalize_to_iso_date(getattr(source_event, "date", "")),
+            date=start_date,
+            end_date=end_date,
+            source_id=stable_source_id("arts", getattr(source_event, "source_id", ""), title=title, start_date=start_date),
             time=getattr(source_event, "time", "TBA"),
             location=getattr(source_event, "location", "On Campus"),
             category=category.title(),
@@ -224,7 +280,9 @@ def source_event_to_poster_event(source_event: Any, is_varsity_game: Callable[[s
     return PosterEvent(
         title=team,
         subtitle=f"vs. {opponent}" if opponent else "Opponent TBA",
-        date=normalize_to_iso_date(getattr(source_event, "date", "")),
+        date=start_date,
+        end_date=end_date,
+        source_id=stable_source_id("athletics", getattr(source_event, "source_id", ""), title=team, opponent=opponent, start_date=start_date),
         time=getattr(source_event, "time", "TBA"),
         location=getattr(source_event, "location", "Location TBA"),
         category=(sport or "Athletics").title(),
@@ -236,7 +294,7 @@ def source_event_to_poster_event(source_event: Any, is_varsity_game: Callable[[s
         team=team,
         opponent=opponent,
         is_home=is_home,
-        metadata={"source_type": "game", "sport": sport},
+        metadata={"source_type": "game", "sport": sport, **athletics_source_metadata(source_event)},
     )
 
 
@@ -342,32 +400,25 @@ def fetch_week_events(
 def poster_event_to_weekly_event_payload(event: PosterEvent, *, timestamp: str | None = None) -> dict[str, Any]:
     resolved_timestamp = timestamp or utc_now_iso()
     audiences = list(event.audiences) or infer_audiences({"title": event.title, "team": event.team}, source=event.source)
-    unique_key = "|".join(
-        [
-            event.source,
-            event.title,
-            event.subtitle,
-            event.date,
-            event.time,
-            event.location,
-            event.category,
-            ",".join(sorted(audiences)),
-            str(event.is_home),
-        ]
-    )
-    event_id = hashlib.sha1(unique_key.encode("utf-8")).hexdigest()[:16]
     kind = "game" if event.source == "athletics" else "event"
     opponent = event.opponent or (
         event.subtitle.removeprefix("vs. ").strip() if kind == "game" and event.subtitle.startswith("vs. ") else ""
+    )
+    source_id = stable_source_id(
+        event.source,
+        event.source_id,
+        title=event.team or event.title,
+        opponent=opponent,
+        start_date=event.date,
     )
     metadata = dict(event.metadata)
     metadata.setdefault("source_type", "game" if kind == "game" else event.source)
 
     return {
-        "id": event_id,
+        "id": event_id_for_source_id(source_id),
         "title": event.title,
         "start_date": event.date,
-        "end_date": event.date,
+        "end_date": event.end_date if event.end_date and event.end_date >= event.date else event.date,
         "time_text": event.time,
         "location": event.location,
         "category": event.category,
@@ -380,7 +431,7 @@ def poster_event_to_weekly_event_payload(event: PosterEvent, *, timestamp: str |
         "badge": event.badge,
         "priority": event.priority,
         "accent": event.accent,
-        "source_id": event_id,
+        "source_id": source_id,
         "status": "active",
         "team": event.team or event.title,
         "opponent": opponent,

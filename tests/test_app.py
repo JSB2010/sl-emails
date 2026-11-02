@@ -1209,7 +1209,7 @@ class AppApiTests(unittest.TestCase):
         payload = response.get_json()
         assert payload is not None
         self.assertEqual(payload["action"], "refreshed")
-        self.assertEqual(payload["reason"], "replaced_source_events_preserved_custom")
+        self.assertEqual(payload["reason"], "merged_source_events")
         self.assertEqual(payload["week"]["heading"], "Original Heading")
         self.assertEqual(payload["week"]["notes"], "Keep these notes")
         self.assertEqual(payload["week"]["delivery"]["mode"], "postpone")
@@ -1225,7 +1225,11 @@ class AppApiTests(unittest.TestCase):
         titles = [event["title"] for event in payload["week"]["events"]]
         self.assertIn("Custom Announcement", titles)
         self.assertIn("Updated Varsity Basketball", titles)
-        self.assertNotIn("Old Athletics Row", titles)
+        old_row = next(event for event in payload["week"]["events"] if event["title"] == "Old Athletics Row")
+        self.assertEqual(old_row["status"], "hidden")
+        self.assertTrue(old_row["metadata"]["removed_from_source"])
+        self.assertEqual(payload["changes"]["counts"]["removed"], 1)
+        self.assertEqual(payload["changes"]["counts"]["added"], 1)
 
     def test_weekly_email_backend_flow(self):
         save_response = self.client.put(

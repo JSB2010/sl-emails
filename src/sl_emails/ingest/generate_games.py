@@ -260,6 +260,106 @@ class Event:
             'text': 'Event'
         }
 
+ATHLETICS_ARTICLE_ID_PATTERN = re.compile(r'^fsArticle_\d+_(?P<occur_id>\d+)$')
+
+
+def parse_finalsite_datetime(value: object) -> Optional[datetime]:
+    """Parse a Finalsite `<time datetime="2026-11-02T17:45:00-07:00">` attribute."""
+    try:
+        return datetime.fromisoformat(str(value or '').strip())
+    except ValueError:
+        return None
+
+
+def parse_athletics_date_text(date_str: str):
+    """Parse the visible date text, e.g. "Sep222025", "Oct32025" or "Mar 17 2026"."""
+    date_str = date_str.strip()
+    # Fix date format - handle cases like "Sep222025" -> "Sep 22 2025" or "Oct32025" -> "Oct 3 2025"
+    if len(date_str) >= 8 and date_str[3:].isdigit():
+        month = date_str[:3]
+        rest = date_str[3:]
+        if len(rest) == 6:  # DDYYYY (like "222025")
+            date_str = f"{month} {rest[:2]} {rest[2:]}"
+        elif len(rest) == 5:  # DYYYY (like "32025")
+            date_str = f"{month} {rest[:1]} {rest[1:]}"
+        elif len(rest) == 7:  # DDDYYYY (like "1032025" - this shouldn't happen but just in case)
+            date_str = f"{month} {rest[:2]} {rest[2:]}"
+
+    for fmt in ('%b %d %Y', '%b%d%Y'):
+        try:
+            return datetime.strptime(date_str, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def athletics_display_date(value) -> str:
+    """Format a date the way the scraper always has: "Nov 2 2026" (no zero padding)."""
+    return f"{value.strftime('%b')} {value.day} {value.year}"
+
+
+def parse_athletics_date_range(cell) -> tuple:
+    """Return (start_date, end_date) for a date cell; end equals start for single-day rows."""
+    stamps = [
+        parsed
+        for parsed in (parse_finalsite_datetime(tag.get('datetime')) for tag in cell.find_all('time'))
+        if parsed is not None
+    ]
+    if stamps:
+        start = stamps[0].date()
+        return start, max(stamps[-1].date(), start)
+
+    # Older markup only has text, with ranges like "Oct202025-Oct212025".
+    date_str = cell.get_text(strip=True)
+    parts = date_str.split('-') if '-' in date_str and len(date_str) > 15 else [date_str]
+    start = parse_athletics_date_text(parts[0])
+    end = parse_athletics_date_text(parts[-1]) if len(parts) > 1 else None
+    if start is None:
+        return None, None
+    return start, end if end and end >= start else start
+
+
+def parse_athletics_time_text(cell) -> str:
+    """Prefer the machine-readable start time ("5:45 PM"); fall back to text such as "TBD"."""
+    labels = [
+        parsed.strftime('%I:%M %p').lstrip('0')
+        for parsed in (parse_finalsite_datetime(tag.get('datetime')) for tag in cell.find_all('time'))
+        if parsed is not None
+    ]
+    if labels:
+        return ' - '.join(dict.fromkeys(labels))
+    return cell.get_text(strip=True)
+
+
+def parse_athletics_opponent_text(cell) -> str:
+    """Comma-join opponent names ("Cherry Creek H.S.,CHSAA State Semifinals") like the text cell did."""
+    names = [span.get_text(strip=True) for span in cell.find_all('span', class_='fsAthleticsOpponentName')]
+    names = [name for name in names if name]
+    if names:
+        return ','.join(names)
+    return cell.get_text(strip=True).replace('vs.', '').strip()
+
+
+def attach_athletics_source_fields(game: Game, row, *, end_date) -> Game:
+    """Attach the row's stable Finalsite occurrence ID, end date, and status cell to a Game."""
+    detail_link = row.find('a', class_='fsAthleticsEventDetailLink')
+    occur_id = str(detail_link.get('data-occurid') or '').strip() if detail_link else ''
+    if not occur_id:
+        title_cell = row.find('td', class_='fsTitle')
+        match = ATHLETICS_ARTICLE_ID_PATTERN.match(str(title_cell.get('id') or '')) if title_cell else None
+        occur_id = match.group('occur_id') if match else ''
+    status_cell = row.find('td', class_='fsAthleticsStatus')
+
+    game.source_id = f"athletics:{occur_id}" if occur_id else ""
+    game.end_date = athletics_display_date(end_date) if end_date else game.date
+    game.source_status = status_cell.get_text(' ', strip=True) if status_cell else ""
+    game.source_metadata = {
+        'occurrence_id': occur_id,
+        'athletics_event_id': str(detail_link.get('data-athid') or '').strip() if detail_link else '',
+    }
+    return game
+
+
 def parse_games_from_soup(soup: BeautifulSoup, start_date: str, end_date: str) -> tuple[List[Game], Optional[datetime]]:
     """
     Parse games from BeautifulSoup object
@@ -274,6 +374,9 @@ def parse_games_from_soup(soup: BeautifulSoup, start_date: str, end_date: str) -
         print("Warning: Could not find games table on the website")
         return [], None
 
+    start_dt = datetime.strptime(start_date, '%Y-%m-%d').date()
+    end_dt = datetime.strptime(end_date, '%Y-%m-%d').date()
+
     # Parse each game row. Full-page responses include a header row; load-more fragments do not.
     rows = games_table.find_all('tr')
 
@@ -287,56 +390,19 @@ def parse_games_from_soup(soup: BeautifulSoup, start_date: str, end_date: str) -
 
         try:
             team = cells[0].get_text(strip=True)
-            opponent_cell = cells[1].get_text(strip=True)
-            date_str = cells[2].get_text(strip=True)
-            time_str = cells[3].get_text(strip=True)
+            opponent = parse_athletics_opponent_text(cells[1])
+            game_date, game_end_date = parse_athletics_date_range(cells[2])
+            time_str = parse_athletics_time_text(cells[3])
             location = cells[4].get_text(strip=True)
             advantage = cells[5].get_text(strip=True)
 
-            # Parse opponent (remove "vs." prefix)
-            opponent = opponent_cell.replace('vs.', '').strip()
-
-            # Handle date ranges (e.g., "Oct202025-Oct212025" for multi-day events)
-            # Take the first date from the range
-            if '-' in date_str and len(date_str) > 15:
-                # This is likely a date range, take the first date
-                date_str = date_str.split('-')[0].strip()
-
-            # Fix date format - handle cases like "Sep222025" -> "Sep 22 2025" or "Oct32025" -> "Oct 3 2025"
-            if len(date_str) >= 8 and date_str[3:].isdigit():
-                # Format like "Sep222025" or "Oct32025" - need to add spaces
-                month = date_str[:3]
-                rest = date_str[3:]
-                if len(rest) == 6:  # DDYYYY (like "222025")
-                    day = rest[:2]
-                    year = rest[2:]
-                    date_str = f"{month} {day} {year}"
-                elif len(rest) == 5:  # DYYYY (like "32025")
-                    day = rest[:1]
-                    year = rest[1:]
-                    date_str = f"{month} {day} {year}"
-                elif len(rest) == 7:  # DDDYYYY (like "1032025" - this shouldn't happen but just in case)
-                    day = rest[:2]
-                    year = rest[2:]
-                    date_str = f"{month} {day} {year}"
-
-            # Parse the date
-            try:
-                game_date = datetime.strptime(date_str, '%b %d %Y').date()
-            except ValueError:
-                # Try alternative format
-                try:
-                    game_date = datetime.strptime(date_str, '%b%d%Y').date()
-                except ValueError:
-                    print(f"Could not parse date: {date_str}")
-                    continue
+            if game_date is None:
+                print(f"Could not parse date: {cells[2].get_text(strip=True)}")
+                continue
 
             # Track the latest date we've seen
             if latest_date is None or game_date > latest_date:
                 latest_date = game_date
-
-            start_dt = datetime.strptime(start_date, '%Y-%m-%d').date()
-            end_dt = datetime.strptime(end_date, '%Y-%m-%d').date()
 
             if start_dt <= game_date <= end_dt:
                 # Determine sport from team name
@@ -346,13 +412,13 @@ def parse_games_from_soup(soup: BeautifulSoup, start_date: str, end_date: str) -
                 game = Game(
                     team=team,
                     opponent=opponent,
-                    date=date_str,
+                    date=athletics_display_date(game_date),
                     time=time_str,
                     location=location,
                     is_home=is_home,
                     sport=sport
                 )
-                games.append(game)
+                games.append(attach_athletics_source_fields(game, row, end_date=game_end_date))
 
         except Exception as e:
             print(f"Error parsing game row: {e}")
@@ -366,15 +432,20 @@ def build_kent_denver_headers() -> Dict[str, str]:
     return {'User-Agent': ATHLETICS_USER_AGENT}
 
 
+def game_identity(game: Game) -> tuple:
+    """Dedupe by the Finalsite occurrence ID when the row had one."""
+    source_id = getattr(game, 'source_id', '')
+    if source_id:
+        return ('source_id', source_id)
+    return (game.team, game.opponent, game.date, game.time, game.location, game.is_home, game.sport)
+
+
 def extend_unique_games(existing_games: List[Game], new_games: List[Game]) -> List[Game]:
     """Append only games we have not already collected."""
-    seen = {
-        (game.team, game.opponent, game.date, game.time, game.location, game.is_home, game.sport)
-        for game in existing_games
-    }
+    seen = {game_identity(game) for game in existing_games}
 
     for game in new_games:
-        key = (game.team, game.opponent, game.date, game.time, game.location, game.is_home, game.sport)
+        key = game_identity(game)
         if key in seen:
             continue
         existing_games.append(game)
@@ -560,6 +631,32 @@ def extract_arts_category(event_title: str) -> str:
     # Default to 'performance' if no specific category found
     return 'performance'
 
+
+def ical_source_id(component) -> str:
+    """Stable arts ID from the VEVENT UID (plus RECURRENCE-ID for overridden instances)."""
+    uid = str(component.get('uid') or '').strip()
+    if not uid:
+        return ''
+    recurrence = component.get('recurrence-id')
+    recurrence_value = getattr(recurrence, 'dt', None)
+    return f"arts:{uid}#{recurrence_value.isoformat()}" if recurrence_value is not None else f"arts:{uid}"
+
+
+def ical_end_date(component, start_value):
+    """Last calendar day an iCal event covers. DTEND is exclusive for all-day events."""
+    start_day = start_value.date() if isinstance(start_value, datetime) else start_value
+    end_value = getattr(component.get('dtend'), 'dt', None)
+    if end_value is None:
+        return start_day
+    if isinstance(end_value, datetime):
+        end_day = end_value.date()
+        if end_value.time() == datetime.min.time() and end_day > start_day:
+            end_day -= timedelta(days=1)  # ends at midnight, so the previous day is the last one
+    else:
+        end_day = end_value - timedelta(days=1)
+    return max(end_day, start_day)
+
+
 def fetch_arts_events(start_date: str, end_date: str) -> List[Event]:
     """
     Fetch arts events from Kent Denver iCal feed for the specified date range
@@ -613,6 +710,8 @@ def fetch_arts_events(start_date: str, end_date: str) -> List[Event]:
                                 location=location,
                                 category=category
                             )
+                            event.source_id = ical_source_id(component)
+                            event.end_date = ical_end_date(component, event_dt).strftime('%b %d %Y')
                             events.append(event)
 
                 except Exception as e:

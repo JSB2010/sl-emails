@@ -45,6 +45,7 @@ def serialize_ingest_result(result: WeeklyIngestResult) -> Any:
             "reason": result.reason,
             "source_summary": result.source_summary,
             "source_health": result.source_health,
+            "changes": result.changes,
             "week": result.week.to_dict(),
         }
     )
@@ -168,6 +169,7 @@ def source_refresh(week_id: str) -> Any:
                     "occurred_at": result.week.updated_at,
                     "source_summary": result.source_summary,
                     "source_health": result.source_health,
+                    "change_counts": result.changes["counts"] if result.changes else None,
                 }
             },
         )
@@ -208,7 +210,13 @@ def source_refresh(week_id: str) -> Any:
         actor=actor,
         week_id=normalized_week_id,
         message="Refreshed source events for weekly draft",
-        details={"action": result.action, "reason": result.reason, "source_summary": result.source_summary, "source_health": result.source_health},
+        details={
+            "action": result.action,
+            "reason": result.reason,
+            "source_summary": result.source_summary,
+            "source_health": result.source_health,
+            "change_counts": result.changes["counts"] if result.changes else None,
+        },
     )
     return serialize_ingest_result(result)
 
@@ -240,7 +248,8 @@ def clear_week(week_id: str) -> Any:
         return json_error(f"No weekly draft found for {normalized_week_id}", status=404)
 
     payload = build_blank_week_payload(normalized_week_id)
-    payload["metadata"] = existing.metadata
+    # Forget which source rows were imported so the next refresh brings them all back.
+    payload["metadata"] = {**existing.metadata, "source_sync": {"imported_source_ids": [], "last_refresh": None}}
     payload["delivery"] = {**payload["delivery"], "updated_by": actor}
     try:
         week = get_emails_store().save_week(normalized_week_id, payload)

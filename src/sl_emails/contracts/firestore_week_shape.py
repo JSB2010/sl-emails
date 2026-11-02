@@ -4,7 +4,7 @@ from typing import Any, Callable
 
 from ..domain.dates import event_date_for_sort, format_email_date_range, time_for_sort, utc_now_iso
 from ..domain.weekly import DEFAULT_HEADING, default_approval_state, default_audience_copy_overrides, default_copy_overrides, default_delivery_state, default_sent_state
-from ..services.event_shapes import source_event_to_weekly_event_payload
+from ..services.event_shapes import dedupe_source_ids, source_event_to_weekly_event_payload
 
 
 EMAIL_WEEKS_COLLECTION = "emailWeeks"
@@ -34,6 +34,7 @@ def build_week_draft_document(
             )
         )
 
+    dedupe_source_ids(normalized_events)
     normalized_events.sort(
         key=lambda event: (
             event_date_for_sort(event["start_date"]),

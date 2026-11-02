@@ -757,22 +757,86 @@ function sendEmail(recipientConfig, subject, htmlContent, config) {
   }
 }
 
+const SOURCE_CHANGE_GROUPS = [
+  ['added', 'New'],
+  ['removed', 'No longer listed (hidden in the draft)'],
+  ['restored', 'Back on the calendar'],
+  ['status_changed', 'Status changed'],
+  ['date_changed', 'Date changed'],
+  ['time_changed', 'Time changed'],
+  ['location_changed', 'Location changed']
+];
+const MAX_REVIEW_EMAIL_CHANGES = 30;
+
+function escapeHtmlText(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Render the backend's source-refresh change list (ingestResult.changes) as text and HTML,
+ * grouped by kind of change. Returns empty strings when the result carries no change list.
+ */
+function formatSourceChanges(changes) {
+  const items = changes && Array.isArray(changes.items) ? changes.items : [];
+  if (!changes || typeof changes !== 'object') {
+    return { text: '', html: '' };
+  }
+  if (!items.length) {
+    const line = 'No changes on the source calendars since the last refresh.';
+    return { text: `${line}\n\n`, html: `<p>${line}</p>` };
+  }
+
+  let shown = 0;
+  let text = 'Changes on the source calendars since the last refresh:\n';
+  let html = '<p><strong>Changes on the source calendars since the last refresh</strong></p>';
+  SOURCE_CHANGE_GROUPS.forEach(([type, heading]) => {
+    const group = items.filter(item => item && item.type === type);
+    if (!group.length || shown >= MAX_REVIEW_EMAIL_CHANGES) return;
+    const visible = group.slice(0, MAX_REVIEW_EMAIL_CHANGES - shown);
+    shown += visible.length;
+    text += `\n${heading} (${group.length})\n` + visible.map(item => `- ${item.label}: ${item.detail}`).join('\n') + '\n';
+    html += `<p style="margin:12px 0 4px 0;"><strong>${escapeHtmlText(heading)} (${group.length})</strong></p><ul style="margin:0;">` +
+      visible.map(item => `<li>${escapeHtmlText(item.label)}: ${escapeHtmlText(item.detail)}</li>`).join('') +
+      '</ul>';
+  });
+  if (items.length > shown) {
+    const more = `…and ${items.length - shown} more in the review dashboard.`;
+    text += `${more}\n`;
+    html += `<p>${more}</p>`;
+  }
+  return { text: `${text}\n`, html };
+}
+
 function sendAdminReviewNotification(weekId, ingestResult, config) {
   const reviewUrl = getReviewUrl(weekId);
   const sourceSummary = ingestResult && ingestResult.source_summary ? ingestResult.source_summary : {};
   const totalEvents = Number(sourceSummary.total_events || 0);
   const athleticsEvents = Number(sourceSummary.athletics_events || 0);
   const artsEvents = Number(sourceSummary.arts_events || 0);
-  const created = ingestResult && ingestResult.action === 'created';
-  const subject = created
-    ? `Review sports email draft for ${weekId}`
-    : `Review existing sports email draft for ${weekId}`;
-  const statusLine = created
-    ? `A new weekly draft is ready for review with ${totalEvents} imported events.`
-    : 'A weekly draft already existed for this week, so the backend left it unchanged.';
-  const countsLine = created
-    ? `Imported events: ${athleticsEvents} athletics, ${artsEvents} arts, ${totalEvents} total.`
-    : 'Existing draft preserved. Open the review link to continue editing and approval.';
+  const action = ingestResult && ingestResult.action;
+  const created = action === 'created';
+  const refreshed = action === 'refreshed';
+  const changes = formatSourceChanges(ingestResult && ingestResult.changes);
+  const changeTotal = Number(ingestResult && ingestResult.changes && ingestResult.changes.total || 0);
+  let subject = `Review existing sports email draft for ${weekId}`;
+  let statusLine = 'A weekly draft already existed for this week, so the backend left it unchanged.';
+  let countsLine = 'Existing draft preserved. Open the review link to continue editing and approval.';
+  if (created) {
+    subject = `Review sports email draft for ${weekId}`;
+    statusLine = `A new weekly draft is ready for review with ${totalEvents} imported events.`;
+  } else if (refreshed) {
+    subject = changeTotal
+      ? `Review refreshed sports email draft for ${weekId} (${changeTotal} change${changeTotal === 1 ? '' : 's'})`
+      : `Review refreshed sports email draft for ${weekId}`;
+    statusLine = 'The weekly draft was refreshed from the source calendars. Your edits to imported events were kept.';
+  }
+  if (created || refreshed) {
+    countsLine = `Imported events: ${athleticsEvents} athletics, ${artsEvents} arts, ${totalEvents} total.`;
+  }
 
   MailApp.sendEmail({
     to: config.ADMIN_NOTIFICATION_EMAILS.join(','),
@@ -780,10 +844,12 @@ function sendAdminReviewNotification(weekId, ingestResult, config) {
     body:
       `${statusLine}\n\n` +
       `${countsLine}\n\n` +
+      changes.text +
       `Review and approve here:\n${reviewUrl}\n`,
     htmlBody:
       `<p>${statusLine}</p>` +
       `<p>${countsLine}</p>` +
+      changes.html +
       `<p><a href="${reviewUrl}">Open weekly review</a></p>`,
     name: config.EMAIL_FROM_NAME,
     replyTo: config.REPLY_TO_EMAIL,

@@ -26,7 +26,8 @@ Automation flow:
 1. Apps Script refreshes signage every day at midnight MT.
 2. Apps Script creates or confirms the weekly draft on Sunday at 8:00 AM MT.
 3. Staff review and approve the draft in `/emails`.
-4. Apps Script attempts scheduled sends every day at 4:00 PM MT.
+4. At 1:00 PM MT, if that day's scheduled week has events but is not approved, admins get a reminder.
+5. Apps Script attempts scheduled sends every day at 4:00 PM MT. If a scheduled week was skipped because it was not approved, admins get an email saying so.
 
 ## GitHub Deploy Inputs
 
@@ -135,6 +136,7 @@ The app now owns these automation settings in `/emails/settings`:
 - Daily 12:00 AM MT: `refreshDailySignage`
 - Sunday 8:00 AM MT: `runSundayDraftCycle`
 - Sunday morning: admins receive the review email
+- Daily 1:00 PM MT: `sendApprovalReminder` (only emails when the day's scheduled week is unapproved)
 - Sunday 4:00 PM MT: default delivery window
 - Monday through Thursday 4:00 PM MT: postponed delivery window
 

@@ -86,6 +86,26 @@ SCHOOL_EVENT_CONFIG = {
     "media": {"icon": "camera", "border_color": "#0f766e", "accent_color": "#0f766e"},
 }
 
+# Weekly email swatches: brand accents (and their tints/shades) so a week's sports stay distinguishable.
+# Sports that share a color play in different seasons. KDS red is reserved for the HOME mark.
+EMAIL_MARKER_COLORS = {
+    "soccer": "#13cf97",
+    "field hockey": "#0066ff",
+    "lacrosse": "#0066ff",
+    "volleyball": "#f2b900",
+    "basketball": "#f2b900",
+    "golf": "#0b8a64",
+    "tennis": "#66a3ff",
+    "swimming": "#66a3ff",
+    "cross country": "#8a9bb5",
+    "track": "#8a9bb5",
+    "ice hockey": "#8a9bb5",
+    "football": "#373737",
+    "baseball": "#373737",
+}
+EMAIL_ARTS_MARKER_COLOR = "#0c3a6b"
+EMAIL_DEFAULT_MARKER_COLOR = "#8a9bb5"
+
 DEFAULT_SPORT_CONFIG = {"icon": "trophy", "border_color": "#6b7280", "accent_color": "#6b7280"}
 DEFAULT_ARTS_CONFIG = {"icon": "showcase", "border_color": "#a11919", "accent_color": "#a11919"}
 DEFAULT_SCHOOL_EVENT_CONFIG = {"icon": "calendar", "border_color": "#6b7280", "accent_color": "#6b7280"}
@@ -96,6 +116,9 @@ __all__ = [
     "DEFAULT_ARTS_CONFIG",
     "DEFAULT_SCHOOL_EVENT_CONFIG",
     "DEFAULT_SPORT_CONFIG",
+    "EMAIL_ARTS_MARKER_COLOR",
+    "EMAIL_DEFAULT_MARKER_COLOR",
+    "EMAIL_MARKER_COLORS",
     "REQUEST_EVENT_CATEGORY_OPTIONS",
     "REQUEST_SPORT_OPTIONS",
     "SCHOOL_EVENT_CONFIG",

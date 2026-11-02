@@ -1288,6 +1288,7 @@ class AppApiTests(unittest.TestCase):
         self.assertFalse(blocked_payload["approved"])
         self.assertEqual(blocked_payload["delivery"]["mode"], "default")
         self.assertEqual(blocked_payload["outputs"], {})
+        self.assertEqual(set(blocked_payload["audience_event_counts"]), {"middle-school", "upper-school"})
 
         approve_response = self.client.post(
             "/api/emails/weeks/2026-03-09/approve",
@@ -1351,7 +1352,7 @@ class AppApiTests(unittest.TestCase):
         assert sender_after_payload is not None
         self.assertTrue(sender_after_payload["sent"]["sent"])
 
-    def test_preview_and_sender_output_include_subject_overrides_notes_links_and_icons(self):
+    def test_preview_and_sender_output_include_subject_overrides_notes_and_links(self):
         save_response = self.client.put(
             "/api/emails/weeks/2026-03-09",
             json={
@@ -1392,12 +1393,14 @@ class AppApiTests(unittest.TestCase):
         assert preview_payload is not None
         middle_output = preview_payload["outputs"]["middle-school"]
         self.assertEqual(middle_output["subject"], "Middle School Weekly Highlights")
-        self.assertEqual(middle_output["default_subject"], "Sports and Performances This Week: March 9 - 15")
+        # The middle-school email holds only a staff "Community Night", which is neither a game nor a performance.
+        self.assertEqual(middle_output["default_subject"], "This Week at Kent Denver: March 9 - 15")
         self.assertIn("Championship Week", middle_output["html"])
         self.assertIn("Families can use the links below for details and campus logistics.", middle_output["html"])
         self.assertIn("Bring a canned good for the service drive.", middle_output["html"])
         self.assertIn("https://www.kentdenver.org/community-night", middle_output["html"])
-        self.assertIn("/static/icons/calendar.svg", middle_output["html"])
+        # SVG icons do not render in Gmail or Outlook, so the email no longer links them.
+        self.assertNotIn("/static/icons/", middle_output["html"])
 
         self.client.post("/api/emails/weeks/2026-03-09/approve", headers={"X-Email-Actor": "tester"})
         sender_response = self.client.get("/api/emails/weeks/2026-03-09/sender-output?audience=upper-school")
@@ -1406,7 +1409,7 @@ class AppApiTests(unittest.TestCase):
         sender_payload = sender_response.get_json()
         assert sender_payload is not None
         self.assertEqual(sender_payload["output"]["subject"], "Upper School Weekly Highlights")
-        self.assertIn("/static/icons/calendar.svg", sender_payload["output"]["html"])
+        self.assertNotIn("/static/icons/", sender_payload["output"]["html"])
 
     def test_save_week_normalizes_non_monday_request_to_week_monday(self):
         response = self.client.put(

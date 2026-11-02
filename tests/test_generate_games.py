@@ -133,13 +133,24 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         self.assertEqual(generate_games.escape_html('A&B "quoted"'), "A&amp;B &quot;quoted&quot;")
         self.assertEqual(generate_games.format_copy_html("Line 1\nLine 2"), "Line 1<br />Line 2")
 
-        full_details = generate_games.render_optional_details_html("Bring a snack", "https://example.test", accent_color="#0066ff")
-        list_details = generate_games.render_optional_list_details_html("Bring a snack", "https://example.test", accent_color="#0066ff")
-        self.assertIn("Bring a snack", full_details)
-        self.assertIn("More details", full_details)
-        self.assertIn("Bring a snack", list_details)
-        self.assertEqual(generate_games.render_optional_details_html("", "", accent_color="#0066ff"), "")
-        self.assertEqual(generate_games.render_optional_list_details_html("", "", accent_color="#0066ff"), "")
+        self.assertEqual(generate_games.split_team_name("Girls' Soccer - Varsity"), ("Girls' Soccer", "Varsity"))
+        self.assertEqual(generate_games.split_team_name("Spring Concert"), ("Spring Concert", ""))
+        self.assertEqual(
+            generate_games.split_matchup("Cherry Creek H.S.,CHSAA State Semifinals"),
+            ("Cherry Creek H.S.", "CHSAA State Semifinals"),
+        )
+        self.assertEqual(generate_games.split_matchup("vs. League Tournament #3"), ("", "League Tournament #3"))
+        self.assertTrue(generate_games.is_postseason("CHSAA State Quarterfinals"))
+        self.assertFalse(generate_games.is_postseason("Front Range Christian"))
+        self.assertEqual(generate_games.format_event_time("5:45PM"), "5:45 PM")
+        self.assertEqual(generate_games.format_event_time("TBD"), "TBA")
+        self.assertEqual(generate_games.format_event_time("All Day"), "All Day")
+        self.assertEqual(generate_games.format_event_time("4:00PM-6:00PM"), "4:00 PM–6:00 PM")
+        self.assertEqual(generate_games.event_time_sort_key("4:00PM-6:00PM"), generate_games.event_time_sort_key("4:00 PM"))
+        self.assertEqual(generate_games.split_matchup("Titan Scramble"), ("", "Titan Scramble"))
+        self.assertLess(generate_games.event_time_sort_key("All Day"), generate_games.event_time_sort_key("9:00 AM"))
+        self.assertLess(generate_games.event_time_sort_key("11:30 AM"), generate_games.event_time_sort_key("12:15 PM"))
+        self.assertGreater(generate_games.event_time_sort_key("TBA"), generate_games.event_time_sort_key("11:00 PM"))
 
         game = generate_games.Game("Baseball - Varsity", "CA", "Mar 10 2026", "4:00 PM", "Main Gym", True, "baseball", icon="star")
         away_game = generate_games.Game("Unknown Team", "CA", "Mar 10 2026", "4:00 PM", "Main Gym", False, "unknown")
@@ -263,12 +274,29 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         away_game = generate_games.Game("JV Soccer", "CA", "Mar 18 2026", "5:00 PM", "Main Gym", False, "soccer")
         arts_event = generate_games.Event("Spring Concert", "Mar 19 2026", "7:00 PM", "PAC", "music", description="Doors at 6:30", link="https://example.test")
 
-        self.assertTrue(generate_games.is_featured_game(home_game, True))
-        self.assertFalse(generate_games.is_featured_game(away_game, True))
-        self.assertTrue(generate_games.is_featured_game(arts_event, False))
-        featured, other = generate_games.categorize_games_by_priority([home_game, away_game, arts_event], is_middle_school=False)
-        self.assertEqual(len(featured), 2)
-        self.assertEqual(len(other), 1)
+        self.assertEqual(generate_games.email_event_lines(home_game), ("Middle School Soccer", "", "vs. CA · Main Gym"))
+        self.assertEqual(
+            generate_games.email_event_lines(generate_games.Game("Field Hockey - JV", "Colorado Academy", "Mar 18 2026", "4:00PM", "Colorado Academy", False, "field hockey")),
+            ("Field Hockey", "JV", "at Colorado Academy"),
+        )
+        self.assertEqual(
+            generate_games.email_event_lines(generate_games.Game("Volleyball - Varsity", "CHSAA Regional Tournament", "Mar 18 2026", "TBD", "TBA", False, "volleyball")),
+            ("Volleyball", "Varsity", "CHSAA Regional Tournament · Location TBA"),
+        )
+        self.assertEqual(generate_games.email_event_lines(arts_event), ("Spring Concert", "", "Music · PAC"))
+        # The athletics site's "On Campus" is the host's campus: an away game there is at the opponent.
+        self.assertEqual(
+            generate_games.email_event_lines(generate_games.Game("Girls' Tennis - Varsity", "Cherry Creek H.S.", "Apr 07 2026", "4:00PM", "On Campus", False, "tennis")),
+            ("Girls' Tennis", "Varsity", "at Cherry Creek H.S."),
+        )
+        self.assertEqual(
+            generate_games.email_event_lines(generate_games.Game("Boys' Lacrosse - Varsity", "CHSAA State 1st Round", "May 06 2026", "TBD", "On Campus", False, "lacrosse")),
+            ("Boys' Lacrosse", "Varsity", "CHSAA State 1st Round · Location TBA"),
+        )
+        self.assertEqual(
+            generate_games.email_event_lines(generate_games.Game("Football - Middle School", "Cherry Hills Christian MS", "Sep 17 2026", "4:00PM", "On Campus", True, "football")),
+            ("Football", "Middle School", "vs. Cherry Hills Christian MS · On Campus"),
+        )
 
         middle, upper = generate_games.separate_games_by_school([home_game, away_game, arts_event])
         self.assertEqual([event.team for event in middle], ["Middle School Soccer"])
@@ -284,29 +312,167 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         self.assertEqual(generate_games.format_date_range("2026-03-30", "2026-04-02"), "March 30–April 02, 2026")
         self.assertEqual(generate_games.format_date_range("2025-12-29", "2026-01-02"), "December 29, 2025–January 02, 2026")
 
-        sports_text = generate_games.get_dynamic_text_variations("2026-03-16", has_arts_events=False)
-        arts_text = generate_games.get_dynamic_text_variations("2026-03-16", has_arts_events=True)
-        self.assertIn("{sport_count}", sports_text["hero_text"])
-        self.assertIn("perform", arts_text["hero_text"].lower())
-
-        featured_event_html = generate_games.generate_featured_event_card_html(arts_event, icon_base_url="https://example.test")
-        featured_game_html = generate_games.generate_featured_game_card_html(
-            generate_games.Game("Varsity Soccer", "CA", "Mar 17 2026", "4:00 PM", "Main Gym", True, "soccer"),
-            icon_base_url="https://example.test",
+        highlight_week = [
+            generate_games.Game("Field Hockey - Varsity", "CHSAA State Championship", "Mar 18 2026", "7:00PM", "Legacy Stadium", False, "field hockey"),
+            generate_games.Game("Football - Varsity", "Platte Canyon", "Mar 20 2026", "7:00PM", "Stadium", True, "football"),
+            generate_games.Game("Soccer - JV", "Rival", "Mar 16 2026", "4:00PM", "Field", True, "soccer"),
+            generate_games.Game("Tennis - Varsity", "Rival", "Mar 17 2026", "3:30PM", "Rival", False, "tennis"),
+            generate_games.Event("Fall Play", "Mar 19 2026", "6:30 PM", "Theater", "theater"),
+            generate_games.Event("Fall Play", "Mar 20 2026", "6:30 PM", "Theater", "theater"),
+        ]
+        highlights = generate_games.pick_email_highlights(highlight_week, is_middle_school=False)
+        self.assertEqual(
+            [(getattr(item, "team", ""), label) for item, label in highlights],
+            [("Field Hockey - Varsity", ""), ("Fall Play", "Thu–Fri"), ("Football - Varsity", "")],
         )
-        other_event_html = generate_games.generate_other_event_list_item_html(arts_event)
-        other_game_html = generate_games.generate_other_game_list_item_html(away_game)
-        self.assertIn("More details", featured_event_html)
-        self.assertIn("Home", featured_game_html)
-        self.assertIn("Varsity", featured_game_html)
-        self.assertIn("Spring Concert", other_event_html)
-        self.assertIn("Away", other_game_html)
+        self.assertEqual(generate_games.pick_email_highlights(highlight_week[:4], is_middle_school=False), [])
+
+        month_turn = generate_games.generate_html_email(
+            generate_games.group_games_by_date([
+                generate_games.Game("Soccer - JV", "Rival", "Sep 30 2026", "4:00PM", "Field", True, "soccer"),
+                generate_games.Game("Soccer - JV", "Rival", "Oct 01 2026", "4:00PM", "Field", True, "soccer"),
+            ]),
+            "September 28–October 04, 2026",
+            "Soccer",
+            "2026-09-28",
+            "2026-10-04",
+            "Upper School",
+        )
+        self.assertEqual(month_turn.count('font-weight:600;">Oct</span>'), 1)
+        self.assertNotIn('font-weight:600;">Sep</span>', month_turn)
+
+    def test_worth_the_trip_scores_follow_the_rules(self):
+        def game(team, opponent, date="Sep 22 2026", time="4:00PM", home=True, sport="soccer", description=""):
+            return generate_games.Game(team, opponent, date, time, "DeSo Field" if home else opponent, home, sport, description=description)
+
+        def score(item, middle=False, homecoming=False):
+            return generate_games.highlight_score(item, is_middle_school=middle, homecoming_week=homecoming)
+
+        bar = generate_games.EMAIL_HIGHLIGHT_MIN_SCORE
+        home_game = game("Boys' Soccer - Varsity", "Peak to Peak")
+        # Only first-team varsity counts for Upper School; scrimmages and fun runs never count.
+        self.assertEqual(score(game("Boys' Soccer - JV", "Peak to Peak")), 0)
+        self.assertEqual(score(game("Boys' Tennis - Varsity 2", "Colorado Academy", sport="tennis")), 0)
+        self.assertEqual(score(game("Boys' Soccer - Varsity", "Scrimmage-Cherry Creek")), 0)
+        self.assertEqual(score(game("Cross Country - Middle School", "Fun Run,Graland", sport="cross country"), middle=True), 0)
+        # A home varsity game clears the bar; the same game away does not, unless it is the rival.
+        self.assertGreaterEqual(score(home_game), bar)
+        self.assertLess(score(game("Boys' Soccer - Varsity", "Peak to Peak", home=False)), bar)
+        self.assertGreaterEqual(score(game("Boys' Soccer - Varsity", "Colorado Academy", home=False)), bar)
+        self.assertGreater(score(game("Boys' Soccer - Varsity", "Colorado Academy")), score(home_game))
+        # Evenings and weekends beat school-day afternoons; homecoming weekend adds to home games.
+        self.assertGreater(score(game("Boys' Soccer - Varsity", "Peak to Peak", time="6:00PM")), score(home_game))
+        self.assertGreater(score(game("Boys' Soccer - Varsity", "Peak to Peak", date="Sep 26 2026")), score(home_game))
+        football = game("Football - Varsity", "Standley Lake", date="Sep 26 2026", time="1:00PM", sport="football")
+        self.assertEqual(score(football, homecoming=True) - score(football), 15)
+        # The postseason outranks the regular season, deeper rounds more so; league tournaments don't count.
+        semifinal = game("Field Hockey - Varsity", "Cherry Creek H.S.,CHSAA State Semifinals", home=False, sport="field hockey")
+        regional = game("Volleyball - Varsity", "CHSAA Regional Tournament", time="TBD", home=False, sport="volleyball")
+        self.assertGreater(score(semifinal), score(regional))
+        self.assertGreater(score(regional), score(home_game))
+        self.assertGreaterEqual(score(game("Cross Country - Varsity/JV", "CHSAA State Meet", home=False, sport="cross country")), bar)
+        self.assertLess(score(game("Girls' Golf - Varsity", "Metro League Tournament", home=False, sport="golf")), bar)
+        # Tournaments Kent Denver hosts count; someone else's invitational does not.
+        self.assertGreaterEqual(score(game("Volleyball - Varsity", "Sun Devil Invitational", date="Sep 19 2026", sport="volleyball")), bar)
+        self.assertLess(score(game("Cross Country - Varsity/JV", "Liberty Bell Invitational", date="Sep 19 2026", home=False, sport="cross country")), bar)
+        # A named occasion in the schedule or the staff description lifts a game.
+        senior_night = game("Boys' Soccer - Varsity", "Peak to Peak", description="Senior Night: wear white")
+        self.assertEqual(generate_games.special_occasion(senior_night), "Senior Night")
+        self.assertGreater(score(senior_night), score(home_game))
+        # Every show counts, evening and weekend ones most; exhibit markers, webinars, and conferences never do.
+        evening_show = generate_games.Event("Halloween Concert", "Oct 29 2026", "6:30 PM", "SCA Lobby", "concert")
+        school_day_show = generate_games.Event("5 Minute Max", "Oct 01 2026", "3:30 PM", "SCA Lobby", "performance")
+        self.assertGreaterEqual(score(school_day_show), bar)
+        self.assertGreater(score(evening_show), score(school_day_show))
+        self.assertGreaterEqual(score(generate_games.Event("Faculty Art Show Reception", "Aug 28 2026", "4:30 PM", "SCA Lobby", "art")), bar)
+        self.assertEqual(score(generate_games.Event("Faculty Art Show Opens", "Aug 19 2026", "All Day", "SCA Lobby", "art")), 0)
+        self.assertEqual(score(generate_games.Event("Theatre Education Symposium", "Oct 09 2026", "7:00 AM", "DC Upper", "theatre")), 0)
+        self.assertEqual(score(generate_games.Event("Spring Donation Drive", "Mar 17 2026", "6:00 PM", "Kent Denver", "school event")), 0)
+
+    def test_worth_the_trip_picks_one_entry_per_team_and_keeps_a_show(self):
+        playoff_week = [
+            generate_games.Game("Field Hockey - Varsity", "Cherry Creek,CHSAA State Semifinals", "Mar 16 2026", "5:45PM", "Legacy Stadium", False, "field hockey"),
+            generate_games.Game("Field Hockey - Varsity", "CHSAA State Championship", "Mar 18 2026", "7:00PM", "Legacy Stadium", False, "field hockey"),
+            generate_games.Game("Boys' Soccer - Varsity", "CHSAA State 2nd Round,Battle Mountain", "Mar 18 2026", "2:30PM", "DeSo Field", True, "soccer"),
+            generate_games.Game("Boys' Soccer - Varsity", "CHSAA State Quarterfinals", "Mar 21 2026", "TBD", "DeSo Field", True, "soccer"),
+            generate_games.Game("Volleyball - Varsity", "CHSAA Regional Tournament", "Mar 21 2026", "TBD", "TBA", False, "volleyball"),
+        ]
+        picked = generate_games.pick_email_highlights(playoff_week, is_middle_school=False)
+        # Later rounds that hinge on this week's results give way to each team's confirmed game.
+        self.assertEqual(
+            [(item.team, item.date) for item, _ in picked],
+            [("Field Hockey - Varsity", "Mar 16 2026"), ("Boys' Soccer - Varsity", "Mar 18 2026"), ("Volleyball - Varsity", "Mar 21 2026")],
+        )
+        picked_with_play = generate_games.pick_email_highlights(
+            playoff_week + [generate_games.Event("Fall Play", "Mar 19 2026", "6:30 PM", "Theater", "theater")],
+            is_middle_school=False,
+        )
+        self.assertIn("Fall Play", [item.team for item, _ in picked_with_play])
+        self.assertEqual(len(picked_with_play), 3)
+
+        homecoming = [
+            generate_games.Event("Homecoming Outdoor Concert", "Sep 24 2026", "11:00 AM", "SA Vault", "concert"),
+            generate_games.Game("Boys' Tennis - Varsity 2", "Colorado Academy", "Sep 26 2026", "9:00AM", "Tennis Courts", True, "tennis"),
+            generate_games.Game("Field Hockey - Varsity", "Colorado Academy", "Sep 26 2026", "10:00AM", "Horn Family Field", True, "field hockey"),
+            generate_games.Game("Football - Varsity", "Standley Lake", "Sep 26 2026", "1:00PM", "DeSo Field", True, "football"),
+            generate_games.Game("Volleyball - Varsity", "Colorado Academy", "Sep 25 2026", "6:15PM", "Yates Pavilion", True, "volleyball"),
+            generate_games.Game("Boys' Soccer - Varsity", "Peak to Peak", "Sep 22 2026", "4:00PM", "DeSo Field", True, "soccer"),
+            generate_games.Game("Soccer - JV", "Rival", "Sep 23 2026", "4:00PM", "Field", False, "soccer"),
+        ]
+        self.assertEqual(
+            [item.team for item, _ in generate_games.pick_email_highlights(homecoming, is_middle_school=False)],
+            ["Volleyball - Varsity", "Field Hockey - Varsity", "Football - Varsity"],
+        )
+
+        middle_week = [
+            generate_games.Game("Volleyball - 6th", "Colorado Academy", "Sep 23 2026", "3:30PM", "Gym", True, "volleyball"),
+            generate_games.Game("Volleyball - 7th", "Colorado Academy", "Sep 23 2026", "4:30PM", "Gym", True, "volleyball"),
+            generate_games.Game("Volleyball - 8th", "Colorado Academy", "Sep 23 2026", "5:30PM", "Gym", True, "volleyball"),
+            generate_games.Game("Field Hockey - 6th/7th", "Colorado Academy", "Sep 24 2026", "4:30PM", "Colorado Academy", False, "field hockey"),
+            generate_games.Game("Field Hockey - 7th/8th", "Colorado Academy", "Sep 24 2026", "4:30PM", "Colorado Academy", False, "field hockey"),
+            generate_games.Game("Football - Middle School", "The Academy", "Sep 23 2026", "4:00PM", "The Academy", False, "football"),
+        ]
+        # One entry per sport; a tie goes to the older grade.
+        self.assertEqual(
+            [item.team for item, _ in generate_games.pick_email_highlights(middle_week, is_middle_school=True)],
+            ["Volleyball - 8th", "Field Hockey - 7th/8th"],
+        )
+
+    def test_worth_the_trip_folds_tournaments_and_show_nights(self):
+        week = [
+            generate_games.Game("Girls' Basketball - Varsity", "Sun Devil Invitational,Coronado High School", "Dec 10 2026", "7:00PM", "Yates Pavilion", True, "basketball"),
+            generate_games.Game("Girls' Basketball - Varsity", "Sun Devil Invitational,Evergreen H.S.", "Dec 11 2026", "7:00PM", "Yates Pavilion", True, "basketball"),
+            generate_games.Game("Girls' Basketball - Varsity", "Sun Devil Invitational,Westminster High School", "Dec 12 2026", "1:00PM", "Yates Pavilion", True, "basketball"),
+            generate_games.Event("Spring Music Showcase: Soular Wave, Roots", "Dec 10 2026", "6:30 PM", "Anschutz Family Theater", "music"),
+            generate_games.Event("Spring Music Showcase: The 303, Bassline", "Dec 11 2026", "6:30 PM", "Anschutz Family Theater", "music"),
+            generate_games.Event("Visual Arts Showcase Opens", "Dec 08 2026", "All Day", "Lobby", "visual"),
+        ]
+        picks = generate_games.pick_email_highlights(week, is_middle_school=False)
+        self.assertEqual([(item.team, label) for item, label in picks], [("Spring Music Showcase", "Thu–Fri"), ("Girls' Basketball - Varsity", "Thu–Sat")])
+        tournament = picks[1][0]
+        self.assertEqual(tournament.opponent, "Sun Devil Invitational")
+        self.assertEqual(week[0].opponent, "Sun Devil Invitational,Coronado High School")
+        self.assertEqual(generate_games.email_event_lines(tournament)[2], "Sun Devil Invitational · Yates Pavilion")
+
+        senior_night = generate_games.Game("Boys' Soccer - Varsity", "Peak to Peak", "Dec 09 2026", "4:00PM", "DeSo Field", True, "soccer", description="senior night")
+        html = generate_games.generate_html_email(
+            generate_games.group_games_by_date([senior_night] + week[:3] + [generate_games.Game("Soccer - JV", "Rival", "Dec 08 2026", "4:00PM", "Field", True, "soccer")]),
+            "December 07–13, 2026",
+            "Basketball",
+            "2026-12-07",
+            "2026-12-13",
+            "Upper School",
+        )
+        # A named occasion from the description reaches the highlight line, which omits descriptions.
+        self.assertIn("vs.&nbsp;Peak&nbsp;to&nbsp;Peak, Senior&nbsp;Night", html)
 
     def test_generate_html_email_and_main_cover_render_and_cli_paths(self):
         game = generate_games.Game("Varsity Soccer", "Front Range", "Mar 17 2026", "4:00 PM", "Main Field", True, "soccer")
         event = generate_games.Event("Spring Concert", "Mar 19 2026", "7:00 PM", "PAC", "music")
         extra = generate_games.Game("JV Soccer", "Rival", "Mar 17 2026", "5:00 PM", "Aux Field", False, "soccer")
-        grouped = generate_games.group_games_by_date([game, extra, event])
+        tennis = generate_games.Game("Girls' Tennis - Varsity", "Rival", "Mar 20 2026", "3:30 PM", "Courts", True, "tennis")
+        golf = generate_games.Game("Boys' Golf - Varsity", "League Tournament #2", "Mar 20 2026", "TBD", "TBA", False, "golf")
+        grouped = generate_games.group_games_by_date([game, extra, event, tennis, golf])
         html = generate_games.generate_html_email(
             grouped,
             "March 16–20, 2026",
@@ -337,10 +503,29 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         self.assertIn("Bring a friend.<br />Doors open early.", html)
         self.assertIn("Nothing on Wednesday.", html)
         self.assertIn("Featured", html)
-        self.assertIn("More to know", html)
+        self.assertNotIn("More to know", html)
         self.assertIn("Support students", html)
+        self.assertIn("Plan ahead.</strong> Show up if you can.", html)
+        self.assertIn("Lineup", html)
         self.assertIn('meta name="has-arts-events" content="true"', html)
-        self.assertIn("https://example.test/static/icons", html)
+        self.assertIn("League&nbsp;Tournament&nbsp;#2 · Location&nbsp;TBA", html)
+        self.assertNotIn("/static/icons", html)
+
+        small_week = generate_games.generate_html_email(
+            generate_games.group_games_by_date([game, extra]),
+            "March 16–20, 2026",
+            "Soccer",
+            "2026-03-16",
+            "2026-03-20",
+            "Upper School",
+            copy_overrides={"schedule_label": "Lineup", "spotlight_label": "Featured"},
+        )
+        self.assertIn("Lineup", small_week)
+        self.assertNotIn("Featured", small_week)
+        self.assertIn("This Week at <span", small_week)
+        self.assertIn("<strong>2 events</strong> this week, 1 on campus.", small_week)
+        self.assertIn("vs.&nbsp;Rival · Aux&nbsp;Field", small_week)
+        self.assertNotIn("Note:", small_week)
 
         with TemporaryDirectory() as tempdir:
             output_dir = Path(tempdir) / "emails"

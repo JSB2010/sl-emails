@@ -60,8 +60,11 @@ def renderable_events_for_audience(
     return rendered
 
 
-def default_subject_for_date_range(date_range: str, *, has_arts: bool) -> str:
-    base = "Sports and Performances This Week" if has_arts else "Sports This Week"
+def default_subject_for_date_range(date_range: str, *, has_arts: bool, has_games: bool = True) -> str:
+    if has_games:
+        base = "Sports and Performances This Week" if has_arts else "Sports This Week"
+    else:
+        base = "Performances This Week" if has_arts else "This Week at Kent Denver"
     cleaned_range = re.sub(r",\s*\d{4}$", "", date_range).replace("–", " - ")
     return f"{base}: {cleaned_range}"
 
@@ -90,8 +93,10 @@ def build_weekly_email_outputs(
         grouped = generate_games_module.group_games_by_date(renderable_events)
         sport_labels = sorted({item.sport for item in renderable_events if getattr(item, "sport", "")})
         sports_list = ", ".join(label.title() for label in sport_labels) or "School Events"
-        has_arts = any(getattr(item, "event_type", "") == "arts" for item in renderable_events)
-        default_subject = default_subject_for_date_range(date_range, has_arts=has_arts)
+        # Staff events (drives, community nights) are neither games nor performances.
+        has_arts = any(generate_games_module.is_performance(item) for item in renderable_events)
+        has_games = any(getattr(item, "event_type", "") == "game" for item in renderable_events)
+        default_subject = default_subject_for_date_range(date_range, has_arts=has_arts, has_games=has_games)
         subject = str(week.subject_overrides.get(audience) or "").strip() or default_subject
         html = generate_games_module.generate_html_email(
             grouped,

@@ -1,6 +1,6 @@
 import unittest
 
-from sl_emails.domain.weekly import WeeklyDraftRecord, WeeklyEventRecord, default_copy_overrides, default_delivery_state
+from sl_emails.domain.weekly import WeeklyDraftRecord, WeeklyEventRecord, default_copy_overrides, default_delivery_state, infer_audiences
 from sl_emails.services.weekly_outputs import (
     build_weekly_email_outputs,
     default_subject_for_date_range,
@@ -19,6 +19,10 @@ class _FakeGenerateGamesModule:
         def __init__(self, **kwargs):
             self.__dict__.update(kwargs)
             self.event_type = "arts" if kwargs.get("category") == "Music" else "event"
+
+    @staticmethod
+    def is_performance(item):
+        return getattr(item, "event_type", "") == "arts"
 
     @staticmethod
     def format_date_range(start_date, end_date):
@@ -120,6 +124,29 @@ class WeeklyOutputsTests(unittest.TestCase):
         self.assertTrue(all("Hidden Internal Note" not in getattr(item, "title", "") for item in middle_school))
         self.assertEqual([item.date for item in middle_school], ["Mar 10 2026", "Mar 11 2026", "Mar 12 2026"])
 
+    def test_evening_and_weekend_shows_go_to_both_audiences(self):
+        both = ["middle-school", "upper-school"]
+
+        def arts(title, date="2026-11-05", time="6:30 PM"):
+            return infer_audiences({"title": title, "date": date, "time": time}, source="arts")
+
+        self.assertEqual(arts("The Curious Incident of the Dog in the Night-Time"), both)
+        self.assertEqual(arts("The Curious Incident of the Dog in the Night-Time", date="2026-11-07", time="2:00 PM"), both)
+        # School-day shows and calendar notices stay with Upper School.
+        self.assertEqual(arts("5 Minute Max", date="2026-11-12", time="3:30 PM"), ["upper-school"])
+        self.assertEqual(arts("Homecoming Outdoor Concerts", date="2026-09-24", time="11:00 AM"), ["upper-school"])
+        self.assertEqual(arts("Faculty Art Show Opens", date="2026-08-19", time="All Day"), ["upper-school"])
+        self.assertEqual(arts("The ABCs of Arts in College Webinar", date="2026-04-28", time="6:30 PM"), ["upper-school"])
+        # A title naming a division keeps the show with it.
+        self.assertEqual(arts("Elf Jr.", date="2026-12-10"), ["middle-school"])
+        self.assertEqual(arts("Annie Jr. Performance", date="2026-05-20"), ["middle-school"])
+        self.assertEqual(arts("Middle School Music Concert", date="2026-11-17"), ["middle-school"])
+        self.assertEqual(arts("Upper School Music Showcase", date="2026-12-03"), ["upper-school"])
+        # Games still split by team name; staff events still go to both.
+        self.assertEqual(infer_audiences({"team": "Field Hockey - Varsity"}, source="athletics"), ["upper-school"])
+        self.assertEqual(infer_audiences({"team": "Volleyball - 7th"}, source="athletics"), ["middle-school"])
+        self.assertEqual(infer_audiences({"title": "Spring Donation Drive"}, source="custom"), both)
+
     def test_subject_helpers_cover_default_and_html_extraction(self):
         self.assertEqual(
             default_subject_for_date_range("March 9–15, 2026", has_arts=False),
@@ -128,6 +155,14 @@ class WeeklyOutputsTests(unittest.TestCase):
         self.assertEqual(
             default_subject_for_date_range("March 9–15, 2026", has_arts=True),
             "Sports and Performances This Week: March 9 - 15",
+        )
+        self.assertEqual(
+            default_subject_for_date_range("March 9–15, 2026", has_arts=True, has_games=False),
+            "Performances This Week: March 9 - 15",
+        )
+        self.assertEqual(
+            default_subject_for_date_range("March 9–15, 2026", has_arts=False, has_games=False),
+            "This Week at Kent Denver: March 9 - 15",
         )
         self.assertEqual(
             extract_subject('<html><head><meta name="has-arts-events" content="true"><title>Weekly Update (March 9–15, 2026)</title></head></html>'),

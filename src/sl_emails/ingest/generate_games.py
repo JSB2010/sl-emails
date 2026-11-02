@@ -27,6 +27,7 @@ Version: 3.0 - Added arts events integration via iCal feed
 """
 
 import argparse
+import copy
 import html
 import requests
 from bs4 import BeautifulSoup
@@ -38,8 +39,19 @@ import os
 from icalendar import Calendar
 
 from sl_emails.config import FirestoreDraftPublishConfig
-from sl_emails.domain.email_presets import ARTS_CONFIG, DEFAULT_ARTS_CONFIG, DEFAULT_SCHOOL_EVENT_CONFIG, DEFAULT_SPORT_CONFIG, SCHOOL_EVENT_CONFIG, SPORT_CONFIG
+from sl_emails.domain.email_presets import (
+    ARTS_CONFIG,
+    DEFAULT_ARTS_CONFIG,
+    DEFAULT_SCHOOL_EVENT_CONFIG,
+    DEFAULT_SPORT_CONFIG,
+    EMAIL_ARTS_MARKER_COLOR,
+    EMAIL_DEFAULT_MARKER_COLOR,
+    EMAIL_MARKER_COLORS,
+    SCHOOL_EVENT_CONFIG,
+    SPORT_CONFIG,
+)
 from sl_emails.domain.iconography import icon_public_url, normalize_icon_key
+from sl_emails.domain.weekly import ARTS_NOTICE_PATTERN
 from .firestore_drafts import build_week_draft_document, upsert_week_draft
 
 ATHLETICS_SCHEDULE_URL = "https://www.kentdenver.org/athletics-wellness/schedules-and-scores"
@@ -84,54 +96,80 @@ def format_copy_html(value: str) -> str:
     return escaped.replace("\n", "<br />")
 
 
-def render_optional_details_html(description: str, link: str, *, accent_color: str) -> str:
-    clean_description = str(description or "").strip()
-    clean_link = str(link or "").strip()
-    if not clean_description and not clean_link:
+# Words that mark an opponent-cell fragment as a meet, round, or tournament rather than a school.
+_OCCASION_PATTERN = re.compile(
+    r"\b(chsaa|state|playoffs?|regionals?|district|league|tournament|invitational|classic|qualifier|"
+    r"championships?|finals?|semifinals?|quarterfinals?|round|meet|jamboree|showcase|scrimmage|scramble|relays)\b",
+    re.IGNORECASE,
+)
+_POSTSEASON_PATTERN = re.compile(
+    r"\b(state|playoffs?|regionals?|championships?|finals?|semifinals?|quarterfinals?|round)\b",
+    re.IGNORECASE,
+)
+_CLOCK_PATTERN = re.compile(r"^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\.?$", re.IGNORECASE)
+_TIME_RANGE_SPLIT = re.compile(r"\s*(?:-|–|—|\bto\b)\s*", re.IGNORECASE)
+_SECOND_VARSITY_PATTERN = re.compile(r"\bvarsity\s*(?:2|ii|b)\b", re.IGNORECASE)
+
+
+def split_team_name(team: str) -> tuple[str, str]:
+    """Split 'Girls' Soccer - Varsity' into ('Girls' Soccer', 'Varsity')."""
+    parts = re.split(r"\s+[-–—]\s+", str(team or "").strip(), maxsplit=1)
+    if len(parts) == 2 and parts[0] and parts[1]:
+        return parts[0], parts[1]
+    return str(team or "").strip(), ""
+
+
+def split_matchup(opponent: str) -> tuple[str, str]:
+    """Split an athletics opponent cell into (opponent, occasion).
+
+    The athletics site packs playoff rounds and tournaments into the opponent column,
+    e.g. 'Cherry Creek H.S.,CHSAA State Semifinals' or 'League Tournament #3'.
+    """
+    cleaned = re.sub(r"^(vs\.?|@)\s+", "", str(opponent or "").strip(), flags=re.IGNORECASE)
+    names: list[str] = []
+    occasions: list[str] = []
+    for part in (piece.strip() for piece in cleaned.split(",")):
+        if not part:
+            continue
+        (occasions if _OCCASION_PATTERN.search(part) else names).append(part)
+    return " / ".join(names), ", ".join(occasions)
+
+
+def is_postseason(text: str) -> bool:
+    return bool(_POSTSEASON_PATTERN.search(str(text or "")))
+
+
+def _format_clock(text: str) -> str:
+    match = _CLOCK_PATTERN.match(text.strip())
+    if not match:
         return ""
-
-    parts: list[str] = []
-    if clean_description:
-        parts.append(
-            f"""
-                                              <p style="margin:8px 0 0 0;color:#4b5563;font-size:13px;line-height:20px;font-family:'Red Hat Text',Arial,sans-serif;">
-                                                {format_copy_html(clean_description)}
-                                              </p>"""
-        )
-    if clean_link:
-        safe_link = escape_html(clean_link)
-        parts.append(
-            f"""
-                                              <p style="margin:8px 0 0 0;font-size:13px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">
-                                                <a href="{safe_link}" style="color:{accent_color};text-decoration:underline;font-weight:600;">More details</a>
-                                              </p>"""
-        )
-    return "".join(parts)
+    hour, minute, meridiem = match.groups()
+    return f"{int(hour)}:{minute or '00'} {meridiem.upper()}M"
 
 
-def render_optional_list_details_html(description: str, link: str, *, accent_color: str) -> str:
-    clean_description = str(description or "").strip()
-    clean_link = str(link or "").strip()
-    if not clean_description and not clean_link:
-        return ""
+def format_event_time(value: str) -> str:
+    """Normalize scraped times: '5:45PM' -> '5:45 PM', 'TBD' -> 'TBA', '4:00PM-6:00PM' -> '4:00 PM–6:00 PM'."""
+    text = str(value or "").strip()
+    if not text or text.upper() in {"TBD", "TBA"}:
+        return "TBA"
+    pieces = [piece for piece in _TIME_RANGE_SPLIT.split(text) if piece]
+    if len(pieces) == 2 and _format_clock(pieces[0]) and _format_clock(pieces[1]):
+        return f"{_format_clock(pieces[0])}–{_format_clock(pieces[1])}"
+    return _format_clock(text) or text
 
-    parts: list[str] = []
-    if clean_description:
-        parts.append(
-            f"""
-                                        <div class="text-secondary" style="margin-top:4px;color:#4b5563;font-size:12px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">
-                                          {format_copy_html(clean_description)}
-                                        </div>"""
-        )
-    if clean_link:
-        safe_link = escape_html(clean_link)
-        parts.append(
-            f"""
-                                        <div style="margin-top:4px;font-size:12px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">
-                                          <a href="{safe_link}" style="color:{accent_color};text-decoration:underline;font-weight:600;">More details</a>
-                                        </div>"""
-        )
-    return "".join(parts)
+
+def event_time_sort_key(value: str) -> int:
+    """Minutes after midnight of the start time; all-day events first, unknown times last."""
+    text = format_event_time(value).split("–")[0]
+    if text.lower() == "all day":
+        return -1
+    match = _CLOCK_PATTERN.match(text)
+    if not match:
+        return 24 * 60 + 1
+    hour, minute, meridiem = match.groups()
+    hour_24 = int(hour) % 12 + (12 if meridiem.lower() == "p" else 0)
+    return hour_24 * 60 + int(minute or 0)
+
 
 class Game:
     def __init__(self, team: str, opponent: str, date: str, time: str, location: str,
@@ -603,148 +641,17 @@ def group_games_by_date(games: List[Union[Game, Event]]) -> Dict[str, List[Union
     games_by_date = {}
 
     for game in games:
-        date_key = game.date
+        # The athletics site writes "Nov 7 2026" and the arts feed "Nov 07 2026"; key both the same way.
+        try:
+            date_key = datetime.strptime(game.date, '%b %d %Y').strftime('%b %d %Y')
+        except ValueError:
+            date_key = game.date
         if date_key not in games_by_date:
             games_by_date[date_key] = []
         games_by_date[date_key].append(game)
 
     return games_by_date
 
-
-def generate_featured_event_card_html(event: Event, *, icon_base_url: str = "") -> str:
-    '''Generate HTML for a featured arts event card'''
-    event_config = event.get_sport_config()
-    category_label = event.category.title()
-    icon_html = build_icon_html(event_config.get('icon'), f"{category_label} icon", size=22, icon_base_url=icon_base_url)
-    details_html = render_optional_details_html(event.description, event.link, accent_color=event_config['border_color'])
-
-    return f'''
-                              <tr>
-                                <td style="padding:6px 0;">
-                                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="card-bg" style="border:1px solid #e5e7eb;border-radius:10px;background:#ffffff;overflow:hidden;">
-                                    <tr>
-                                      <td style="height:6px;background:{event_config['border_color']};font-size:1px;line-height:1px;">&nbsp;</td>
-                                    </tr>
-                                    <tr>
-                                      <td style="padding:16px;">
-                                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                                          <tr>
-                                            <td style="width:36px;vertical-align:top;">
-                                              <div style="width:36px;height:36px;border-radius:50%;background:#f3f4f6;text-align:center;line-height:36px;">{icon_html}</div>
-                                            </td>
-                                            <td style="padding-left:12px;">
-                                              <span style="display:inline-block;padding:3px 10px;border-radius:4px;background:#e0e7ff;color:#3730a3;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;">Event</span>
-                                              <div class="text-primary" style="margin:8px 0 4px 0;color:#041e42;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-size:18px;line-height:22px;font-weight:700;">{escape_html(event.title)}</div>
-                                              <p class="text-secondary" style="margin:0;color:#4b5563;font-size:14px;line-height:20px;font-family:'Red Hat Text',Arial,sans-serif;">{escape_html(category_label)}</p>
-                                              <p style="margin:6px 0 0 0;color:#6b7280;font-size:13px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">{escape_html(event.time)} &middot; {escape_html(event.location)}</p>{details_html}
-                                            </td>
-                                          </tr>
-                                        </table>
-                                      </td>
-                                    </tr>
-                                  </table>
-                                </td>
-                              </tr>'''
-
-def generate_featured_game_card_html(game: Game, *, icon_base_url: str = "") -> str:
-    '''Generate HTML for a featured game card (single column)'''
-    sport_config = game.get_sport_config()
-    icon_html = build_icon_html(sport_config.get('icon'), f"{game.sport.title()} icon", size=22, icon_base_url=icon_base_url)
-    is_varsity = is_varsity_game(game.team)
-    details_html = render_optional_details_html(game.description, game.link, accent_color=sport_config['border_color'])
-
-    # Home/Away badge
-    if game.is_home:
-        badge_bg, badge_color, badge_text = '#dcfce7', '#166534', 'Home'
-    else:
-        badge_bg, badge_color, badge_text = '#fef3c7', '#92400e', 'Away'
-
-    # Varsity badge (conditional)
-    varsity_badge = ''
-    if is_varsity:
-        varsity_badge = '<span style="display:inline-block;margin-left:8px;padding:3px 10px;border-radius:4px;background:#eff6ff;color:#1e40af;font-family:\'Red Hat Text\',Arial,sans-serif;font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;">Varsity</span>'
-
-    return f'''
-                              <tr>
-                                <td style="padding:6px 0;">
-                                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="card-bg" style="border:1px solid #e5e7eb;border-radius:10px;background:#ffffff;overflow:hidden;">
-                                    <tr>
-                                      <td style="height:6px;background:{sport_config['border_color']};font-size:1px;line-height:1px;">&nbsp;</td>
-                                    </tr>
-                                    <tr>
-                                      <td style="padding:16px;">
-                                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                                          <tr>
-                                            <td style="width:36px;vertical-align:top;">
-                                              <div style="width:36px;height:36px;border-radius:50%;background:#f3f4f6;text-align:center;line-height:36px;">{icon_html}</div>
-                                            </td>
-                                            <td style="padding-left:12px;">
-                                              <table role="presentation" cellpadding="0" cellspacing="0"><tr><td>
-                                                <span style="display:inline-block;padding:3px 10px;border-radius:4px;background:{badge_bg};color:{badge_color};font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;">{badge_text}</span>{varsity_badge}
-                                              </td></tr></table>
-                                              <div class="text-primary" style="margin:8px 0 4px 0;color:#041e42;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-size:18px;line-height:22px;font-weight:700;">{escape_html(game.team)}</div>
-                                              <p class="text-secondary" style="margin:0;color:#4b5563;font-size:14px;line-height:20px;font-family:'Red Hat Text',Arial,sans-serif;">vs. {escape_html(game.opponent)}</p>
-                                              <p style="margin:6px 0 0 0;color:#6b7280;font-size:13px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">{escape_html(game.time)} &middot; {escape_html(game.location)}</p>{details_html}
-                                            </td>
-                                          </tr>
-                                        </table>
-                                      </td>
-                                    </tr>
-                                  </table>
-                                </td>
-                              </tr>'''
-
-def generate_other_event_list_item_html(event: Event) -> str:
-    '''Generate HTML for an arts event in the compact list format'''
-    event_config = event.get_sport_config()
-    category_label = event.category.title()
-    details_html = render_optional_list_details_html(event.description, event.link, accent_color=event_config['border_color'])
-
-    return f'''
-                              <tr>
-                                <td class="touch-target" style="padding:16px 0;border-top:1px solid #f3f4f6;">
-                                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                                    <tr>
-                                      <td style="width:16px;vertical-align:top;padding-top:4px;">
-                                        <div style="width:8px;height:8px;border-radius:50%;background:{event_config['border_color']};margin:0 auto;" role="img" aria-label="{category_label}"></div>
-                                      </td>
-                                      <td style="padding-left:8px;vertical-align:top;">
-                                        <div class="text-primary" style="color:#041e42;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-weight:600;font-size:15px;line-height:20px;">{escape_html(event.title)}</div>
-                                        <div class="text-secondary" style="margin-top:2px;color:#6b7280;font-size:13px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">{escape_html(category_label)} &middot; {escape_html(event.location)}</div>{details_html}
-                                      </td>
-                                      <td style="text-align:right;vertical-align:top;white-space:nowrap;padding-left:12px;">
-                                        <span class="text-primary" style="color:#041e42;font-size:13px;font-weight:600;font-family:'Red Hat Text',Arial,sans-serif;">{escape_html(event.time)}</span>
-                                      </td>
-                                    </tr>
-                                  </table>
-                                </td>
-                              </tr>'''
-
-def generate_other_game_list_item_html(game: Game) -> str:
-    '''Generate HTML for a game in the compact list format'''
-    sport_config = game.get_sport_config()
-    home_away = "Home" if game.is_home else "Away"
-    details_html = render_optional_list_details_html(game.description, game.link, accent_color=sport_config['border_color'])
-
-    return f'''
-                              <tr>
-                                <td class="touch-target" style="padding:16px 0;border-top:1px solid #f3f4f6;">
-                                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-                                    <tr>
-                                      <td style="width:16px;vertical-align:top;padding-top:4px;">
-                                        <div style="width:8px;height:8px;border-radius:50%;background:{sport_config['border_color']};margin:0 auto;" role="img" aria-label="{game.sport.title()}"></div>
-                                      </td>
-                                      <td style="padding-left:8px;vertical-align:top;">
-                                        <div class="text-primary" style="color:#041e42;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-weight:600;font-size:15px;line-height:20px;">{escape_html(game.team)}</div>
-                                        <div class="text-secondary" style="margin-top:2px;color:#6b7280;font-size:13px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">vs. {escape_html(game.opponent)} &middot; {home_away} &middot; {escape_html(game.location)}</div>{details_html}
-                                      </td>
-                                      <td style="text-align:right;vertical-align:top;white-space:nowrap;padding-left:12px;">
-                                        <span class="text-primary" style="color:#041e42;font-size:13px;font-weight:600;font-family:'Red Hat Text',Arial,sans-serif;">{escape_html(game.time)}</span>
-                                      </td>
-                                    </tr>
-                                  </table>
-                                </td>
-                              </tr>'''
 
 def is_middle_school_game(team_name: str) -> bool:
     """Determine if a game is for middle school based on team name"""
@@ -823,32 +730,6 @@ def is_varsity_game(team_name: str) -> bool:
     # If no specific level is mentioned and it's upper school, assume varsity
     return True
 
-def is_featured_game(game: Union[Game, Event], is_middle_school: bool) -> bool:
-    """Determine if a game or event should be featured (prioritized)"""
-    # Arts events are always featured
-    if isinstance(game, Event):
-        return True
-
-    if is_middle_school:
-        # For middle school, only prioritize home games
-        return game.is_home
-    else:
-        # For upper school, prioritize home games OR varsity games
-        return game.is_home or is_varsity_game(game.team)
-
-def categorize_games_by_priority(games: List[Union[Game, Event]], is_middle_school: bool) -> tuple[List[Union[Game, Event]], List[Union[Game, Event]]]:
-    """Separate games and events into featured and other categories"""
-    featured_games = []
-    other_games = []
-
-    for game in games:
-        if is_featured_game(game, is_middle_school):
-            featured_games.append(game)
-        else:
-            other_games.append(game)
-
-    return featured_games, other_games
-
 def get_missing_weekdays(games_by_date: Dict[str, List[Game]], start_date: str, end_date: str) -> List[str]:
     """Find weekdays (Mon-Fri) that have no games but are between days that do have games"""
     # Convert game dates to datetime objects
@@ -890,181 +771,6 @@ def get_missing_weekdays(games_by_date: Dict[str, List[Game]], start_date: str, 
         current_date += timedelta(days=1)
 
     return missing_weekdays
-
-def get_dynamic_text_variations(start_date: str, has_arts_events: bool = False) -> Dict[str, str]:
-    """
-    Get dynamic text variations based on the week and whether there are arts events
-
-    TEXT VARIATION LOGIC:
-    - Uses ISO week number (1-53) from the Monday start date as the selection key
-    - All text components (hero, CTA, intro) rotate IN SYNC using the same week number
-    - Uses modulo operation to cycle through available variations
-    - Example: Week 40 with 8 hero texts uses hero_texts[40 % 8] = hero_texts[0]
-    - Example: Week 41 with 8 hero texts uses hero_texts[41 % 8] = hero_texts[1]
-
-    SYNCHRONIZATION:
-    - All components use the same week_number, so they rotate together
-    - Week 1: All use variation 0, Week 2: All use variation 1, etc.
-    - This ensures consistent "tone" across all text in a single email
-
-    DETERMINISTIC:
-    - Same week always produces same text combination
-    - Reproducible across multiple runs for the same date range
-
-    ARTS EVENTS:
-    - If has_arts_events=True, uses text variations that mention both sports and performances
-    - If has_arts_events=False, uses text variations that only mention sports
-    """
-    # Use the Monday date to determine which variation to use
-    monday_date = datetime.strptime(start_date, '%Y-%m-%d')
-    week_number = monday_date.isocalendar()[1]  # ISO week number
-
-    # Hero text variations - Different sets for sports-only vs sports+arts
-    if has_arts_events:
-        # Hero texts when there are BOTH sports and arts events
-        hero_texts = [
-            "Sun Devil students are busy on the courts, fields, and stages this week with {sport_count} events on the calendar.",
-            "It's a full campus schedule with {sport_count} chances to watch our athletes compete and our performers share their work.",
-            "From rehearsals to walkthroughs, students have prepared for {sport_count} games and performances this week.",
-            "Take a look at the {sport_count} competitions and shows happening around Kent Denver and stop by when you can.",
-            "Our community comes together for {sport_count} athletic and arts events this week, and every clap or quiet audience helps.",
-            "Here is what is happening: {sport_count} events that highlight how our students balance practices, classes, and creativity.",
-            "We have {sport_count} upcoming games and performances that reflect the time our students have invested this season.",
-            "It is another busy stretch on campus with {sport_count} events where Sun Devils play, perform, and support one another.",
-            "Fields, courts, rehearsal rooms, and stages are active this week with {sport_count} student-led events.",
-            "Thanks for checking the schedule; {sport_count} competitions and performances await over the next few days."
-        ]
-    else:
-        # Hero texts when there are ONLY sports (no arts events)
-        hero_texts = [
-            "Sun Devil teams have {sport_count} games this week, and we appreciate every familiar face on the sidelines.",
-            "It's a steady slate of {sport_count} matchups across campus and around Colorado.",
-            "Here is a look at {sport_count} contests our athletes have been preparing for this week.",
-            "Practice has been focused, and now {sport_count} games are on deck.",
-            "This week features {sport_count} competitions that show how hard our teams have been working.",
-            "We have {sport_count} games ahead, and every cheer or quick check in makes a difference.",
-            "It is another busy stretch for Kent Denver athletics with {sport_count} scheduled matchups.",
-            "Keep an eye on these {sport_count} games and drop by if you are nearby.",
-            "Our athletes step into {sport_count} contests this week, and encouragement goes a long way.",
-            "Sharing this list of {sport_count} games helps rides, cheering sections, and coverage come together."
-        ]
-
-    # CTA text variations - Different sets for sports-only vs sports+arts
-    if has_arts_events:
-        # CTA texts when there are BOTH sports and arts events
-        cta_texts = [
-            "Stay for a quarter, a song, or one scene when you can; students notice familiar faces.",
-            "If you know someone performing or competing, share the schedule so they have company in the stands.",
-            "Offer a ride, snap a quick photo, or send a text afterward to let students know you saw their work.",
-            "Spread the word about these games and shows so classmates and families can plan together.",
-            "Check with coaches or directors if you have time to help with scorekeeping, tickets, or simple setup.",
-            "Bring someone who has never been to a Kent Denver event and show them what an ordinary week looks like.",
-            "If travel keeps you away, send a note of encouragement or share a highlight with the team or ensemble.",
-            "A simple clap or quiet cheer is enough; the goal is to let students know their effort is seen.",
-            "Consider staying a few minutes after an event to thank staff or help reset equipment.",
-            "Share photos or quick recaps so performers and athletes feel the community following along."
-        ]
-    else:
-        # CTA texts when there are ONLY sports (no arts events)
-        cta_texts = [
-            "Stop by for a half, an inning, or even a few serves; athletes notice support.",
-            "Share the schedule with teammates' families so carpools and cheering sections are easy to build.",
-            "Offer a ride or help gather gear after games if you have a few minutes.",
-            "If you cannot attend, send a quick note to the team wishing them luck.",
-            "Check with coaches about small volunteer needs like scoreboard help or snacks.",
-            "Bring a classmate or neighbor who has not seen Sun Devil athletics yet.",
-            "Post or forward final scores so the community stays informed.",
-            "A calm word on the sideline can help students reset between plays.",
-            "Stick around to thank officials and staff who make these games possible.",
-            "Wear school colors during the week so athletes know the community is thinking about them."
-        ]
-
-    # Intro text variations - Different sets for sports-only vs sports+arts
-    if has_arts_events:
-        # Intro texts when there are BOTH sports and arts events
-        intro_texts = [
-            "These are the games and performances on the calendar this week, grouped by day for quick reference.",
-            "Use this list to plan carpools, coordinate call times, or simply know where students will be.",
-            "Times and locations can shift, so double check details with the team or ensemble before leaving.",
-            "Feel free to forward this rundown to grandparents, siblings, or friends who want to follow along.",
-            "We include both athletics and arts so you can see how the week fits together.",
-            "Bookmark this note if you are tracking rehearsals, contests, and travel in one place.",
-            "Thank you for being flexible when events are added or weather creates last minute changes.",
-            "Let us know if you spot a correction so we can keep the shared schedule accurate.",
-            "Showing up for even one of these events helps keep the community connected.",
-            "If you take photos or capture sound, please share them with the students and coaches afterward."
-        ]
-    else:
-        # Intro texts when there are ONLY sports (no arts events)
-        intro_texts = [
-            "These are the games on the calendar this week, organized by day for easy planning.",
-            "Use this schedule to line up rides, meals, and meetups around each matchup.",
-            "Times and locations can change, so confirm details with the coaching staff before leaving.",
-            "Forward this email to families or classmates who might want to follow along.",
-            "We highlight every level so you can see how the week flows from middle school to varsity.",
-            "Bookmark this note if you are tracking practice wrap ups, travel plans, and game times.",
-            "Thanks for being patient when weather or brackets require quick adjustments.",
-            "Send updates our way if you notice a typo or a result that should be added.",
-            "Showing up for even a portion of a game helps students feel supported.",
-            "If you capture photos or film, share them with the team so everyone can relive the moment."
-        ]
-
-    # Main title variations (8) - Simple and professional
-    title_variations = [
-        "Games This Week",
-        "This Week's Games",
-        "Kent Denver Athletics",
-        "Sun Devil Sports",
-        "Weekly Games",
-        "Athletic Events",
-        "Sports This Week",
-        "Sun Devil Schedule"
-    ]
-
-    # CTA button text variations (10) - Kent Denver specific with appropriate tone
-    cta_button_texts = [
-        "Plan Your Week",
-        "Share The Schedule",
-        "Bring A Friend",
-        "Offer A Ride",
-        "Check Directions",
-        "Mark Your Calendar",
-        "Send Encouragement",
-        "Help On Game Day",
-        "Stay For A Bit",
-        "Pitch In"
-    ]
-
-    # CTA header variations (10) - More creative and Kent Denver specific
-    cta_headers = [
-        "Thanks For Showing Up",
-        "Bring Someone Along",
-        "Small Crowds Matter",
-        "Faces In The Stands",
-        "Support On And Off Campus",
-        "Quiet Cheers Count",
-        "Neighbors In The Seats",
-        "Help When You Can",
-        "Keep The Updates Coming",
-        "Sun Devils Notice"
-    ]
-
-    # Use week number to select variations (modulo to cycle through options)
-    hero_text = hero_texts[week_number % len(hero_texts)]
-    cta_text = cta_texts[week_number % len(cta_texts)]
-    intro_text = intro_texts[week_number % len(intro_texts)]
-    title_text = title_variations[week_number % len(title_variations)]
-    cta_button_text = cta_button_texts[week_number % len(cta_button_texts)]
-    cta_header_text = cta_headers[week_number % len(cta_headers)]
-
-    return {
-        'hero_text': hero_text,
-        'cta_text': cta_text,
-        'intro_text': intro_text,
-        'title_text': title_text,
-        'cta_button_text': cta_button_text,
-        'cta_header_text': cta_header_text
-    }
 
 def main():
     parser = argparse.ArgumentParser(
@@ -1265,6 +971,463 @@ Examples:
     elif args.firestore_draft:
         print("\n🎉 Draft ingest complete! Firestore now holds the review draft for this week.")
 
+
+# ---------------------------------------------------------------------------
+# Weekly email rendering
+#
+# Laid out like an athletic department's pocket schedule card: two inks (KDS navy, with
+# KDS red only for home games), ruled rows, and each day's date as a big numeral.
+# Tables and inline styles throughout so Gmail, Apple Mail, and Outlook agree; the
+# brand fonts load where the client allows and fall back to Georgia/Times/Arial.
+# ---------------------------------------------------------------------------
+
+EMAIL_INK = "#041e42"
+EMAIL_INK_SOFT = "#3d4f6e"
+EMAIL_INK_MUTED = "#5a6a85"
+EMAIL_RULE = "#d5dbe4"
+EMAIL_RED = "#a11919"
+EMAIL_GROUND = "#eceff3"
+EMAIL_SANS = "'Red Hat Text','Helvetica Neue',Helvetica,Arial,sans-serif"
+EMAIL_SERIF = "'Crimson Pro',Georgia,'Times New Roman',serif"
+# Georgia's figures are old-style; Times keeps the date numerals lining when Crimson Pro can't load.
+EMAIL_NUMERALS = "'Crimson Pro','Times New Roman',Times,serif"
+EMAIL_DEFAULT_HEADING = "This Week at Kent Denver"
+EMAIL_HIGHLIGHTS_LABEL = "Worth the trip"
+EMAIL_SCHEDULE_LABEL = "Full schedule"
+EMAIL_EMPTY_DAY_TEMPLATE = "No events on {weekday}."
+
+_EMAIL_HEADING_STYLE = f"margin:0;font-family:{EMAIL_SERIF};font-size:22px;line-height:27px;font-weight:600;color:{EMAIL_INK};"
+
+
+def is_performance(item: Union[Game, Event]) -> bool:
+    if getattr(item, 'event_type', '') == 'game':
+        return False
+    category = str(getattr(item, 'category', '') or '').lower()
+    return any(key in category for key in ARTS_CONFIG)
+
+
+def _email_marker_color(item: Union[Game, Event]) -> str:
+    if getattr(item, 'event_type', '') != 'game':
+        return EMAIL_ARTS_MARKER_COLOR if is_performance(item) else EMAIL_DEFAULT_MARKER_COLOR
+    sport = str(getattr(item, 'sport', '') or '').lower()
+    for key, color in EMAIL_MARKER_COLORS.items():
+        if key in sport:
+            return color
+    return EMAIL_DEFAULT_MARKER_COLOR
+
+
+def _known_location(location: str) -> str:
+    text = str(location or '').strip()
+    return '' if text.upper() in {'TBA', 'TBD'} else text
+
+
+def _same_place(first: str, second: str) -> bool:
+    def normalize(value: str) -> str:
+        return re.sub(r'[^a-z0-9]+', ' ', value.lower()).strip()
+
+    a, b = normalize(first), normalize(second)
+    return bool(a and b) and (a in b or b in a)
+
+
+def email_event_parts(item: Union[Game, Event]) -> dict[str, str]:
+    """Split one event into title, level, matchup, occasion, and venue (plain text).
+
+    Games follow schedule-card convention: 'vs. Opponent' at home or a neutral site,
+    'at Opponent' when the game is on the opponent's campus (the venue is then implied).
+    """
+    location = _known_location(getattr(item, 'location', ''))
+    if getattr(item, 'event_type', '') != 'game':
+        title = str(item.title)
+        category = str(getattr(item, 'category', '') or '').strip().title()
+        if category.lower() in title.lower():
+            category = ''
+        return {'title': title, 'level': '', 'matchup': '', 'occasion': category, 'venue': location}
+
+    program, level = split_team_name(item.team)
+    opponent, occasion = split_matchup(item.opponent)
+    if not item.is_home and location.lower() == 'on campus':
+        location = ''  # The athletics site's "On Campus" is the host's campus, which for an away game isn't ours.
+    if opponent and not item.is_home and (not location or _same_place(location, opponent)):
+        matchup, venue = f"at {opponent}", ''
+    else:
+        matchup, venue = (f"vs. {opponent}" if opponent else ''), (location or 'Location TBA')
+    return {'title': program, 'level': level, 'matchup': matchup, 'occasion': occasion, 'venue': venue}
+
+
+def email_event_lines(item: Union[Game, Event]) -> tuple[str, str, str]:
+    """Return (title, level, detail) for one schedule row as plain text."""
+    parts = email_event_parts(item)
+    detail = ' · '.join(part for part in (parts['matchup'], parts['occasion'], parts['venue']) if part)
+    return parts['title'], parts['level'], detail
+
+
+def _keep_together(text: str, *, limit: int = 28) -> str:
+    """Escape text, binding its words with no-break spaces when it fits on one phone line.
+
+    Lines then break only between ' · ' parts ('Kent Denver Gym', not 'Kent / Denver Gym').
+    """
+    escaped = escape_html(text)
+    return escaped.replace(' ', '&nbsp;') if len(text) <= limit else escaped
+
+
+def _email_time_html(time_text: str) -> str:
+    """Timetable cell text; a range sets its end time on a second, lighter line."""
+    start, _, end = time_text.partition('–')
+    if not end:
+        return escape_html(time_text)
+    return f'{escape_html(start)}<br /><span style="font-weight:400;">to {escape_html(end)}</span>'
+
+
+def _email_home_mark(item: Union[Game, Event]) -> str:
+    if getattr(item, 'event_type', '') != 'game' or not item.is_home:
+        return ''
+    return f'&nbsp;&nbsp;<span class="h" style="color:{EMAIL_RED};font-size:11px;font-weight:700;letter-spacing:.06em;">HOME</span>'
+
+
+def _email_row_html(item: Union[Game, Event], when_html: str, *, rule_below: bool = True) -> str:
+    parts = email_event_parts(item)
+    rule = f"border-bottom:1px solid {EMAIL_RULE};" if rule_below else ""
+    swatch = (
+        '<span class="sw" style="display:inline-block;width:8px;height:8px;margin:0 7px 2px 0;'
+        f'background-color:{_email_marker_color(item)};vertical-align:middle;mso-hide:all;"></span>'
+    )
+    home_html = _email_home_mark(item)
+    # Bind the level's last two words ("7th Grade", "C Team") and the HOME mark, so a line can
+    # break only ahead of them ("Volleyball MS / 7th Grade HOME"), never inside a name.
+    level_words = escape_html(parts['level']).split()
+    head, tail = level_words[:-2], '&nbsp;'.join(level_words[-2:])
+    level_html = ''.join(f' {word}' for word in head)
+    if home_html:
+        level_html += f'{" " if tail else ""}<span style="white-space:nowrap;">{tail}{home_html}</span>'
+    elif tail:
+        level_html += f' {tail}'
+    detail_html = ' · '.join(
+        _keep_together(part) for part in (parts['matchup'], parts['occasion'], parts['venue']) if part
+    )
+    extra_html = ""
+    description = str(getattr(item, 'description', '') or '').strip()
+    link = str(getattr(item, 'link', '') or '').strip()
+    if description:
+        extra_html += (
+            f'<br /><span class="i2" style="font-size:13px;line-height:19px;color:{EMAIL_INK_MUTED};">'
+            f'{format_copy_html(description)}</span>'
+        )
+    if link:
+        extra_html += (
+            f'<br /><a class="i" href="{escape_html(link)}" style="color:{EMAIL_INK};font-size:13px;line-height:19px;'
+            'font-weight:700;text-decoration:underline;">More details</a>'
+        )
+    return f'''
+<tr>
+<td class="r tc" width="78" valign="top" style="width:78px;padding:11px 10px 11px 0;{rule}font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;">{when_html}</td>
+<td class="r" valign="top" style="padding:11px 0;{rule}font-size:15px;line-height:21px;">{swatch}<strong style="font-weight:600;">{escape_html(parts['title'])}</strong>{level_html}<br /><span class="i2" style="font-size:14px;line-height:20px;color:{EMAIL_INK_SOFT};">{detail_html}</span>{extra_html}</td>
+</tr>'''
+
+
+def _email_highlight_html(item: Union[Game, Event], when_text: str) -> str:
+    """One 'Worth the trip' entry: a single run-on line, unlike the two-line timetable row."""
+    parts = email_event_parts(item)
+    is_game = getattr(item, 'event_type', '') == 'game'
+    level = parts['level'] if parts['level'].lower() != 'varsity' else ''
+    occasion = parts['occasion'] if is_game else ''
+    named = special_occasion(item)  # e.g. 'Senior Night' typed into the description, which this line omits
+    if named and named.lower() not in ' '.join((parts['title'], parts['matchup'], occasion)).lower():
+        occasion = ', '.join(part for part in (occasion, named.title()) if part)
+    what_html = f'<strong style="font-weight:600;">{escape_html(" ".join(p for p in (parts["title"], level) if p))}</strong>'
+    if parts['matchup']:
+        what_html += f" {_keep_together(parts['matchup'])}"
+    if occasion:
+        what_html += f", {_keep_together(occasion)}"
+    venue = '' if parts['venue'] == 'Location TBA' else parts['venue']
+    venue_html = (
+        f'<span class="i2" style="color:{EMAIL_INK_SOFT};"> · {_keep_together(venue)}</span>' if venue else ''
+    )
+    return f'''
+<tr><td class="r" style="padding:10px 0;border-bottom:1px solid {EMAIL_RULE};font-size:15px;line-height:22px;"><span style="font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;">{escape_html(when_text)}</span>&nbsp;&nbsp; {what_html}{venue_html}{_email_home_mark(item)}</td></tr>'''
+
+
+def _email_day_rows(items: List[Union[Game, Event]]) -> list[tuple[Union[Game, Event], list[str]]]:
+    """Sort a day's events by time and fold repeat showings of one event into a single row."""
+    rows: list[tuple[Union[Game, Event], list[str]]] = []
+    showing_index: dict[tuple[str, str], int] = {}
+    ordered = sorted(items, key=lambda item: (event_time_sort_key(item.time), str(item.team).lower()))
+    for item in ordered:
+        time_text = format_event_time(item.time)
+        if getattr(item, 'event_type', '') != 'game':
+            key = (str(item.title).strip().lower(), str(item.location).strip().lower())
+            if key in showing_index:
+                times = rows[showing_index[key]][1]
+                if time_text not in times:
+                    times.append(time_text)
+                continue
+            showing_index[key] = len(rows)
+        rows.append((item, [time_text]))
+    return rows
+
+
+# "Worth the trip" scoring. Each event earns points from the rules below and the best few that
+# clear EMAIL_HIGHLIGHT_MIN_SCORE make the list. Tuned on the spring 2026 through January 2027
+# schedules: CHSAA rounds, hosted tournaments, Colorado Academy games, homecoming, and evening shows.
+EMAIL_HIGHLIGHT_MIN_SCORE = 65
+EMAIL_HIGHLIGHT_MARQUEE_SCORE = 85  # Postseason, rivalry, and evening-show territory.
+EMAIL_HIGHLIGHT_LIMIT = 4
+_RIVALS = ("colorado academy",)
+_SPECIAL_OCCASION_PATTERN = re.compile(
+    r"\b(homecoming|senior (?:night|day)|showdown|rivalry|alumni (?:night|day|game)|"
+    r"(?:family|parents?) (?:night|day|weekend)|pink (?:out|game)|white ?out)\b",
+    re.IGNORECASE,
+)
+_HOSTED_EVENT_PATTERN = re.compile(r"\b(kent denver|sun devils?|sun runner)\b", re.IGNORECASE)
+_TOURNAMENT_PATTERN = re.compile(r"\b(invitational|invite|tournament|classic|memorial|meet|championships?)\b", re.IGNORECASE)
+_NOT_A_CONTEST_PATTERN = re.compile(r"\b(scrimmages?|fun run)\b", re.IGNORECASE)
+_SPECTATOR_SPORTS = ("football", "basketball", "soccer", "volleyball", "lacrosse", "hockey", "baseball")
+_TOP_GRADE_PATTERN = re.compile(r"\b(8th|7th/8th|middle school)\b", re.IGNORECASE)
+
+
+_CHSAA_ROUND_POINTS = 80  # Regionals and up; league tournaments score below this.
+
+
+def _postseason_points(text: str) -> int:
+    """Points for how far into the postseason a game is; 0 for the regular season."""
+    lowered = text.lower()
+    if 'league' in lowered:
+        return 45 if re.search(r'\b(tournament|championships?)\b', lowered) else 0
+    if 'semifinal' in lowered:
+        return 95
+    if 'quarterfinal' in lowered:
+        return 90
+    if 'championship' in lowered or re.search(r'\bfinals?\b', lowered):
+        return 100
+    if re.search(r'\bregionals?\b', lowered):
+        return 80
+    if 'state' in lowered or is_postseason(lowered):
+        return 85
+    return 0
+
+
+def _show_name(title: str) -> str:
+    """'Spring Music Showcase: The 303, Bassline' -> 'Spring Music Showcase'."""
+    return str(title or '').split(':', 1)[0].strip()
+
+
+def special_occasion(item: Union[Game, Event]) -> str:
+    """A named occasion staff or the schedule attach to an event ('Senior Night', 'Homecoming'), or ''."""
+    for field in ('title', 'team', 'opponent', 'description'):
+        match = _SPECIAL_OCCASION_PATTERN.search(str(getattr(item, field, '') or ''))
+        if match:
+            return match.group(0)
+    return ''
+
+
+def _is_prime_time(item: Union[Game, Event]) -> bool:
+    """Weekends, or a known start at 5 PM or later."""
+    if datetime.strptime(item.date, '%b %d %Y').weekday() >= 5:
+        return True
+    return 17 * 60 <= event_time_sort_key(item.time) <= 24 * 60
+
+
+def highlight_score(item: Union[Game, Event], *, is_middle_school: bool, homecoming_week: bool = False) -> int:
+    """How strongly one event belongs in 'Worth the trip'. 0 means never."""
+    occasion_bonus = 35 if special_occasion(item) else 0
+    if getattr(item, 'event_type', '') != 'game':
+        title = str(item.title)
+        if not is_performance(item):
+            return 75 if occasion_bonus else 0  # Staff events only with a named occasion.
+        if ARTS_NOTICE_PATTERN.search(title) or format_event_time(item.time).lower() == 'all day':
+            return 0  # Exhibit opening/closing markers, webinars, conferences.
+        if 'reception' in title.lower():
+            return 70
+        # Evenings and weekends are when families can come; school-day shows only fill open slots.
+        return 80 if _is_prime_time(item) else 65
+
+    team, opponent = str(item.team), str(item.opponent)
+    if _NOT_A_CONTEST_PATTERN.search(opponent):
+        return 0
+    if not is_middle_school and (not is_varsity_game(team) or _SECOND_VARSITY_PATTERN.search(team)):
+        return 0
+    program = split_team_name(team)[0].lower()
+    home = bool(item.is_home)
+    team_sport = any(sport in f"{item.sport} {program}" for sport in _SPECTATOR_SPORTS)
+    rival = any(name in opponent.lower() for name in _RIVALS)
+
+    stage = _postseason_points(opponent)
+    if stage:
+        return stage + (15 if home else 0) + (10 if team_sport else 0) + (25 if rival else 0)
+
+    _, occasion = split_matchup(opponent)
+    if _HOSTED_EVENT_PATTERN.search(occasion) or (home and _TOURNAMENT_PATTERN.search(occasion)):
+        score = 55  # A tournament Kent Denver hosts.
+    elif occasion:
+        score = 20  # Someone else's invitational or meet.
+    else:
+        score = 35
+    score += 20 if home else 0
+    score += 15 if team_sport else 0
+    score += 5 if home and 'football' in program else 0
+    score += 10 if _is_prime_time(item) else 0
+    score += 25 if rival else 0
+    is_homecoming_weekend = datetime.strptime(item.date, '%b %d %Y').weekday() >= 4
+    score += 15 if homecoming_week and home and is_homecoming_weekend else 0
+    return score + occasion_bonus
+
+
+def pick_email_highlights(
+    items: List[Union[Game, Event]],
+    *,
+    is_middle_school: bool,
+) -> list[tuple[Union[Game, Event], str]]:
+    """Choose the few events worth the trip, in date order, each with a multi-day label ('' if one day).
+
+    Every event is scored by highlight_score; repeat showings and multi-day tournaments count once.
+    The list keeps one entry per team (or show) and at most two performances.
+    """
+    if len(items) < 5:
+        return []
+
+    def day_of(item: Union[Game, Event]) -> datetime:
+        return datetime.strptime(item.date, '%b %d %Y')
+
+    def chronological(item: Union[Game, Event]) -> tuple[datetime, int]:
+        return day_of(item), event_time_sort_key(item.time)
+
+    def run_label(run: list[Union[Game, Event]]) -> str:
+        days = sorted({day_of(item) for item in run})
+        if len(days) == 1:
+            return ''
+        names = [day.strftime('%a') for day in days]
+        consecutive = all((later - earlier).days == 1 for earlier, later in zip(days, days[1:]))
+        return f"{names[0]}–{names[-1]}" if consecutive else ', '.join(names)
+
+    homecoming_week = any('homecoming' in special_occasion(item).lower() for item in items)
+
+    # Fold repeat showings of a performance, and each day of one tournament, into a single candidate.
+    runs: dict[tuple[str, ...], list[Union[Game, Event]]] = {}
+    for item in sorted(items, key=chronological):
+        if getattr(item, 'event_type', '') == 'game':
+            _, occasion = split_matchup(item.opponent)
+            key = ('game', item.team, occasion.lower()) if occasion else ('game', item.team, str(id(item)))
+        else:
+            key = ('event', _show_name(item.title).lower())
+        runs.setdefault(key, []).append(item)
+
+    # A team's later postseason rounds this week depend on its earlier result.
+    first_round: dict[str, int] = {}
+    for item in sorted(items, key=chronological):
+        if getattr(item, 'event_type', '') == 'game' and _postseason_points(item.opponent) >= _CHSAA_ROUND_POINTS:
+            first_round.setdefault(item.team, id(item))
+
+    candidates = []
+    for key, run in runs.items():
+        score = max(highlight_score(item, is_middle_school=is_middle_school, homecoming_week=homecoming_week) for item in run)
+        first = run[0]
+        is_game = key[0] == 'game'
+        if is_game and first_round.get(first.team, id(first)) != id(first):
+            score -= 45
+        if not is_game and len(run) > 1:
+            score += 5  # More than one chance to see it.
+        if score >= EMAIL_HIGHLIGHT_MIN_SCORE:
+            candidates.append((score, first, run))
+
+    # Ties go to the postseason, then the oldest grade level, then the earlier event.
+    def rank(candidate: tuple) -> tuple:
+        score, first, _ = candidate
+        stage = _postseason_points(str(getattr(first, 'opponent', '')))
+        return -score, -stage, not _TOP_GRADE_PATTERN.search(str(first.team)), chronological(first)
+
+    candidates.sort(key=rank)
+    marquee = sum(1 for score, _, _ in candidates if score >= EMAIL_HIGHLIGHT_MARQUEE_SCORE)
+    limit = min(EMAIL_HIGHLIGHT_LIMIT, max(2, len(items) // 3, marquee))
+    # The week's best evening or weekend show keeps a slot even in a heavy playoff week.
+    show_waiting = any(getattr(first, 'event_type', '') != 'game' and _is_prime_time(first) for _, first, _ in candidates)
+    picks: list[tuple[Union[Game, Event], str]] = []
+    programs: set[str] = set()
+    performances = 0
+    for score, first, run in candidates:
+        if len(picks) >= limit:
+            break
+        is_game = getattr(first, 'event_type', '') == 'game'
+        program = split_team_name(first.team)[0].lower() if is_game else _show_name(first.title).lower()
+        if program in programs or (not is_game and performances >= 2):
+            continue
+        if is_game and show_waiting and len(picks) >= limit - 1:
+            continue
+        show_waiting = show_waiting and is_game
+        programs.add(program)
+        performances += 0 if is_game else 1
+        label = run_label(run)
+        if is_game and label:
+            # Several days of one tournament: name the tournament, not the first day's opponent.
+            first = copy.copy(first)
+            first.opponent = split_matchup(first.opponent)[1]
+        elif not is_game and len({item.title for item in run}) > 1:
+            # Nights of one show with different lineups ('Spring Music Showcase: The 303, ...').
+            first = copy.copy(first)
+            first.title = first.team = _show_name(first.title)
+        picks.append((first, label))
+
+    return sorted(picks, key=lambda pick: chronological(pick[0]))
+
+
+def _email_summary_html(items: List[Union[Game, Event]]) -> str:
+    total = len(items)
+    if not total:
+        return "No events are on the calendar this week."
+    home = sum(1 for item in items if getattr(item, 'is_home', False))
+    if total == 1:
+        return "<strong>One event</strong> this week" + (", on campus." if home else ".")
+    lead = f"<strong>{total} events</strong> this week"
+    if home == total:
+        return f"{lead}, all on campus."
+    if home == 0:
+        return f"{lead}, all away from campus."
+    return f"{lead}, {home} on campus."
+
+
+def _email_preheader(items: List[Union[Game, Event]], highlights: list[tuple[Union[Game, Event], str]]) -> str:
+    summary = re.sub(r'<[^>]+>', '', _email_summary_html(items))
+    phrases = []
+    for item, run_label in highlights:
+        title, _level, detail = email_event_lines(item)
+        day = run_label or datetime.strptime(item.date, '%b %d %Y').strftime('%a')
+        opponent = detail.split(' · ')[0] if getattr(item, 'event_type', '') == 'game' and detail.startswith(('vs. ', 'at ')) else ''
+        phrases.append(f"{day}: {title}{' ' + opponent if opponent else ''}")
+    return ' '.join([summary] + ['; '.join(phrases)]).strip()
+
+
+def _email_section_heading(text: str, *, top: int) -> str:
+    return f'''
+<tr><td class="px" style="padding:{top}px 28px 0 28px;"><h2 class="i" style="{_EMAIL_HEADING_STYLE}">{escape_html(text)}</h2></td></tr>'''
+
+
+def _email_ruled_block(rows_html: str, *, top: int) -> str:
+    return f'''
+<tr><td class="px" style="padding:{top}px 28px 0 28px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="k" style="border-top:2px solid {EMAIL_INK};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{rows_html}
+</table></td></tr></table></td></tr>'''
+
+
+def _email_day_html(date_obj: datetime, rows_html: str, *, show_month: bool, empty: bool, top: int) -> str:
+    color_class, color = ('i2', EMAIL_INK_MUTED) if empty else ('i', EMAIL_INK)
+    month_html = (
+        f'<br /><span style="font-family:{EMAIL_SANS};font-size:13px;line-height:16px;font-weight:600;">'
+        f'{date_obj.strftime("%b")}</span>'
+        if show_month
+        else ''
+    )
+    return f'''
+<tr><td class="px" style="padding:{top}px 28px 0 28px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="k" style="border-top:2px solid {EMAIL_INK};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td class="dc" width="64" valign="top" style="width:64px;padding:11px 0 0 0;">
+<h3 class="{color_class}" style="margin:0;font-weight:400;color:{color};"><span style="font-family:{EMAIL_SANS};font-size:13px;line-height:16px;font-weight:600;">{date_obj.strftime("%a")}</span><br /><span class="num" style="font-family:{EMAIL_NUMERALS};font-size:40px;line-height:42px;font-weight:600;font-variant-numeric:lining-nums;">{date_obj.day}</span>{month_html}</h3>
+</td>
+<td valign="top">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{rows_html}
+</table></td></tr></table>
+</td></tr></table></td></tr>'''
+
+
 def generate_html_email(
     games_by_date: Dict[str, List[Game]],
     date_range: str,
@@ -1279,432 +1442,186 @@ def generate_html_email(
     copy_overrides: Optional[Dict[str, str]] = None,
     icon_base_url: str = "",
 ) -> str:
-    """Generate the complete HTML email"""
+    """Render one audience's weekly email.
 
-    # Check if there are any arts events
-    all_events = [game for games in games_by_date.values() for game in games]
-    has_arts_events = any(isinstance(event, Event) for event in all_events)
-
-    # Get dynamic text variations based on whether there are arts events
-    text_variations = get_dynamic_text_variations(start_date, has_arts_events)
-    overrides = dict(copy_overrides or {})
-    sport_count = len(set(game.sport for games in games_by_date.values() for game in games))
-    total_events = len(all_events)
-    home_events = sum(1 for event in all_events if getattr(event, 'is_home', False))
-    away_events = total_events - home_events
-    arts_events_count = sum(1 for event in all_events if isinstance(event, Event))
-
-    summary_metrics = [
-        {'label': 'Events Scheduled', 'value': total_events, 'color': '#041e42'}
-    ]
-    if home_events:
-        summary_metrics.append({'label': 'Home On Campus', 'value': home_events, 'color': '#13cf97'})
-    if away_events:
-        summary_metrics.append({'label': 'Travel / Away', 'value': away_events, 'color': '#a11919'})
-    if arts_events_count:
-        summary_metrics.append({'label': 'Performances', 'value': arts_events_count, 'color': '#0066ff'})
-
-    summary_cells = ''.join(
-        f'''
-                <td class="metric-badge" style="display:inline-block;padding:4px;">
-                  <table role="presentation" cellpadding="0" cellspacing="0" class="card-bg" style="border:1px solid #e5e7eb;border-radius:8px;background:#ffffff;">
-                    <tr>
-                      <td style="padding:10px 14px;white-space:nowrap;">
-                        <table role="presentation" cellpadding="0" cellspacing="0">
-                          <tr>
-                            <td style="width:8px;vertical-align:middle;">
-                              <div style="width:8px;height:8px;border-radius:50%;background:{metric['color']};"></div>
-                            </td>
-                            <td style="padding-left:8px;vertical-align:middle;">
-                              <span style="color:#6b7280;font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;font-weight:500;">{metric['label']}</span>
-                            </td>
-                            <td style="padding-left:10px;vertical-align:middle;">
-                              <span style="color:#041e42;font-size:18px;font-weight:700;font-family:'Crimson Pro',Georgia,serif;">{metric['value']}</span>
-                            </td>
-                          </tr>
-                        </table>
-                      </td>
-                    </tr>
-                  </table>
-                </td>'''
-        for metric in summary_metrics
-    )
-
-    # HTML header and hero section
-    title_suffix = f" — {school_level}" if school_level else ""
-    # Determine title based on whether there are arts events
-    title_type = "Games and Performances This Week" if has_arts_events else "Games This Week"
-    hero_heading = escape_html(heading or text_variations['title_text'])
-    hero_text = escape_html(str(overrides.get("hero_text") or "").strip() or text_variations['hero_text'].format(sport_count=total_events))
-    intro_title = escape_html(str(overrides.get("intro_title") or "").strip() or "This week at a glance")
-    intro_text = escape_html(str(overrides.get("intro_text") or "").strip() or text_variations['intro_text'])
-    spotlight_label = escape_html(str(overrides.get("spotlight_label") or "").strip() or "Spotlight")
-    schedule_label = escape_html(str(overrides.get("schedule_label") or "").strip() or "Schedule")
-    also_on_schedule_label = escape_html(str(overrides.get("also_on_schedule_label") or "").strip() or "Also on the schedule")
-    cta_eyebrow = escape_html(str(overrides.get("cta_eyebrow") or "").strip() or text_variations['cta_button_text'])
-    cta_title = escape_html(str(overrides.get("cta_title") or "").strip() or text_variations['cta_header_text'])
-    cta_text = escape_html(str(overrides.get("cta_text") or "").strip() or text_variations['cta_text'])
-    empty_day_template = str(overrides.get("empty_day_template") or "").strip() or "No events scheduled for {weekday}."
-    note_html = (
-        f'''
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="body-bg" style="background:#f5f5f5;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td style="padding:0 0 26px 0;">
-                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="card-bg" style="border:1px solid #e5e7eb;border-radius:10px;background:#ffffff;">
-                        <tr>
-                          <td style="padding:20px 24px;">
-                            <div style="font-size:11px;letter-spacing:.18em;color:#165191;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;font-weight:700;margin-bottom:8px;">Additional note</div>
-                            <p class="text-secondary" style="margin:0;color:#4b5563;font-size:14px;line-height:22px;font-family:'Red Hat Text',Arial,sans-serif;">
-                              {format_copy_html(intro_note.strip())}
-                            </p>
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-'''
-        if str(intro_note or "").strip()
-        else ""
-    )
-    title_text = escape_html(email_subject or f"Kent Denver — {title_type} ({date_range}){title_suffix}")
-
-    html = f'''<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en" style="margin:0;padding:0;">
-  <head>
-    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="x-apple-disable-message-reformatting" />
-    <meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="supported-color-schemes" content="light dark" />
-    <meta name="has-arts-events" content="{str(has_arts_events).lower()}" />
-    <title>{title_text}</title>
-    <!--[if !mso]><!-->
-    <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400;600;700&family=Red+Hat+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <!--<![endif]-->
-    <style>
-      @import url('https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@400;600;700&family=Red+Hat+Text:wght@400;500;600;700&display=swap');
-
-      body, table, td, a {{ -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }}
-      table, td {{ mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
-      img {{ -ms-interpolation-mode: bicubic; border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; }}
-      table {{ border-collapse: collapse !important; }}
-      body {{ margin: 0 !important; padding: 0 !important; background-color: #f5f5f5; color: #1f2933; font-family: 'Red Hat Text', 'Helvetica Neue', Arial, sans-serif; }}
-
-      .hero-title {{ font-family: 'Crimson Pro', Georgia, 'Times New Roman', serif; font-size: 30px; line-height: 36px; }}
-      .day-title {{ font-family: 'Crimson Pro', Georgia, 'Times New Roman', serif; }}
-      .day-heading {{ font-size: 20px; line-height: 26px; }}
-      .inner {{ width: 92%; max-width: 720px; margin: 0 auto; }}
-      .stack {{ display: table-cell; vertical-align: top; }}
-      .pad {{ padding: 28px 0; }}
-      .metric-badge {{ display: inline-block; vertical-align: top; }}
-      a {{ color: #041e42; text-decoration: underline; }}
-
-      #outlook a {{ padding: 0; }}
-      .ReadMsgBody {{ width: 100%; }}
-      .ExternalClass {{ width: 100%; }}
-      .ExternalClass, .ExternalClass p, .ExternalClass span, .ExternalClass font, .ExternalClass td, .ExternalClass div {{ line-height: 100%; }}
-      #bodyTable {{ margin: 0; padding: 0; width: 100% !important; line-height: 100% !important; }}
-
-      @media only screen and (max-width: 600px) {{
-        .stack {{ display: block !important; width: 100% !important; }}
-        .pad {{ padding: 18px 0 !important; }}
-        .inner {{ width: 94% !important; max-width: 94% !important; }}
-        .hero-title {{ font-size: 24px !important; line-height: 30px !important; }}
-        .day-heading {{ font-size: 18px !important; line-height: 24px !important; }}
-        .metric-badge {{ display: inline-block !important; width: 48% !important; margin-bottom: 8px !important; }}
-        .touch-target {{ min-height: 44px !important; }}
-        .cta-button {{ display: block !important; text-align: center !important; }}
-      }}
-
-      @media (prefers-color-scheme: dark) {{
-        .body-bg {{ background-color: #1a1a2e !important; }}
-        .card-bg {{ background-color: #16213e !important; border-color: #2a2a4a !important; }}
-        .text-primary {{ color: #e2e8f0 !important; }}
-        .text-secondary {{ color: #94a3b8 !important; }}
-        .hero-bg {{ background-color: #0a1628 !important; }}
-        .footer-bg {{ background-color: #0a1628 !important; }}
-      }}
-    </style>
-    <!--[if mso]>
-    <style type="text/css">
-      .fallback-font {{ font-family: Arial, sans-serif !important; }}
-    </style>
-    <![endif]-->
-  </head>
-  <body dir="ltr" style="margin:0;padding:0;background:#f5f5f5;">
-    <!-- Preheader (hidden) -->
-    <div style="display:none;visibility:hidden;opacity:0;color:transparent;height:0;width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;max-height:0px;max-width:0px;">
-      {school_level + " " if school_level else ""}Weekly update for {date_range} — {total_events} events including {sports_list}.&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;
-    </div>
-
-    <!-- Full-bleed outer wrapper -->
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="body-bg" style="background:#f5f5f5;">
-      <tr>
-        <td align="center">
-
-          <!-- HERO -->
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="hero-bg" style="background:#041e42;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td class="pad" style="padding:32px 0 28px 0;">
-                      <img src="{KDS_PRIMARY_LOGO_URL}" alt="Kent Denver School logo" width="160" style="display:block;margin-bottom:16px;" border="0" />
-                      <div style="font-size:11px;letter-spacing:.28em;color:#f2b900;text-transform:uppercase;margin-bottom:8px;font-family:'Red Hat Text',Arial,sans-serif;font-weight:600;">Weekly Update</div>
-                      <h1 class="hero-title fallback-font" style="margin:0 0 12px 0;color:#ffffff;font-weight:700;">
-                        {hero_heading}{escape_html(title_suffix)}
-                      </h1>
-                      <p style="margin:0;color:#cbd5e1;font-size:15px;line-height:24px;font-family:'Red Hat Text',Arial,sans-serif;">
-                        {hero_text}
-                      </p>
-                      <div style="margin-top:20px;">
-                        <span style="display:inline-block;padding:8px 16px;border-radius:999px;background:#f2b900;color:#041e42;font-size:12px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;">
-                          {date_range}
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-
-          <!-- SNAPSHOT -->
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="body-bg" style="background:#f5f5f5;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td style="padding:16px 0 12px 0;text-align:center;">
-                      <table role="presentation" align="center" cellpadding="0" cellspacing="0" style="margin:0 auto;">
-                        <tr>
-{summary_cells}
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-
-          <!-- INTRO TEXT -->
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="body-bg" style="background:#f5f5f5;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td class="pad" style="padding:0 0 26px 0;">
-                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="card-bg" style="border:1px solid #e5e7eb;border-radius:10px;background:#ffffff;">
-                        <tr>
-                          <td style="padding:24px 28px;">
-                            <h2 class="text-primary" style="margin:0 0 8px 0;color:#041e42;font-family:'Crimson Pro', Georgia, 'Times New Roman', serif;font-weight:700;font-size:22px;line-height:28px;">
-                              {intro_title}
-                            </h2>
-                            <p class="text-secondary" style="margin:0;color:#4b5563;font-size:14px;line-height:22px;font-family:'Red Hat Text',Arial,sans-serif;">
-                              {intro_text}
-                            </p>
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-{note_html}
-'''
-
-    # Generate content for each day with prioritized sections
-    sorted_dates = sorted(games_by_date.keys(), key=lambda x: datetime.strptime(x, '%b %d %Y'))
-    missing_weekdays = get_missing_weekdays(games_by_date, start_date, end_date)
+    Copy fields left blank render nothing; only the heading, highlights label, schedule
+    label, and empty-day line have defaults. `also_on_schedule_label` named the old layout's
+    non-featured list, which no longer exists, so it is not rendered. `sports_list` and
+    `icon_base_url` are kept for callers but not rendered: SVG icons do not display in Gmail or Outlook.
+    """
+    overrides = {key: str(value or '').strip() for key, value in (copy_overrides or {}).items()}
+    all_events = [event for events in games_by_date.values() for event in events]
+    has_arts_events = any(is_performance(event) for event in all_events)
     is_middle_school = school_level == "Middle School"
 
-    # Combine game dates and missing dates, then sort
-    all_dates = sorted_dates + missing_weekdays
-    all_dates_sorted = sorted(all_dates, key=lambda x: datetime.strptime(x, '%b %d %Y'))
+    title_type = "Games and Performances This Week" if has_arts_events else "Games This Week"
+    title_suffix = f" — {school_level}" if school_level else ""
+    title_text = escape_html(email_subject or f"Kent Denver — {title_type} ({date_range}){title_suffix}")
+    # Keep the last two words together so the heading never ends on a lone word ("Kent / Denver").
+    heading_words = escape_html(heading or EMAIL_DEFAULT_HEADING).split(' ')
+    heading_text = ' '.join(heading_words[:-2] + [f'<span style="white-space:nowrap;">{" ".join(heading_words[-2:])}</span>'])
+    subline = escape_html(' · '.join(part for part in (school_level, date_range) if part))
 
-    for i, date_str in enumerate(all_dates_sorted):
-        # Check if this is a day with games or a missing day
-        has_games = date_str in games_by_date
+    highlights = pick_email_highlights(all_events, is_middle_school=is_middle_school)
+    preheader = escape_html(_email_preheader(all_events, highlights))
+    summary_html = escape_html(overrides['hero_text']) if overrides.get('hero_text') else _email_summary_html(all_events)
 
-        if has_games:
-            games_for_date = games_by_date[date_str]
-            # Categorize games by priority
-            featured_games, other_games = categorize_games_by_priority(games_for_date, is_middle_school)
-        else:
-            games_for_date = []
-            featured_games, other_games = [], []
+    blocks: list[str] = [f'''
+<tr><td class="px" bgcolor="{EMAIL_INK}" style="padding:26px 28px 24px 28px;background-color:{EMAIL_INK};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="64" valign="middle" style="width:64px;padding:0 18px 0 0;"><img src="{KDS_PRIMARY_LOGO_URL}" width="64" height="56" alt="Kent Denver School" style="display:block;width:64px;height:56px;border:0;" /></td>
+<td valign="middle">
+<h1 class="h1" style="margin:0;font-family:{EMAIL_SERIF};font-size:30px;line-height:33px;font-weight:600;color:#ffffff;">{heading_text}</h1>
+<p style="margin:6px 0 0 0;font-size:14px;line-height:20px;color:#c3ccda;">{subline}</p>
+</td></tr></table>
+</td></tr>
+<tr><td bgcolor="{EMAIL_RED}" height="4" style="height:4px;background-color:{EMAIL_RED};font-size:0;line-height:0;">&nbsp;</td></tr>''']
 
-        # Format date for display
+    note = str(intro_note or '').strip()
+    note_html = (
+        f'<p class="i2" style="margin:14px 0 0 0;font-size:15px;line-height:23px;color:{EMAIL_INK_SOFT};">'
+        f'<strong class="i" style="color:{EMAIL_INK};">Note:</strong> {format_copy_html(note)}</p>'
+        if note
+        else ''
+    )
+    blocks.append(f'''
+<tr><td class="px" style="padding:24px 28px 0 28px;">
+<p class="i2" style="margin:0;font-size:16px;line-height:24px;color:{EMAIL_INK_SOFT};">{summary_html}</p>{note_html}
+</td></tr>''')
+
+    if overrides.get('intro_title') or overrides.get('intro_text'):
+        intro_title_html = (
+            f'<h2 class="i" style="{_EMAIL_HEADING_STYLE}margin-bottom:8px;">{escape_html(overrides["intro_title"])}</h2>'
+            if overrides.get('intro_title')
+            else ''
+        )
+        intro_text_html = (
+            f'<p class="i2" style="margin:0;font-size:15px;line-height:23px;color:{EMAIL_INK_SOFT};">{format_copy_html(overrides["intro_text"])}</p>'
+            if overrides.get('intro_text')
+            else ''
+        )
+        blocks.append(f'''
+<tr><td class="px" style="padding:28px 28px 0 28px;">{intro_title_html}{intro_text_html}</td></tr>''')
+
+    if highlights:
+        blocks.append(_email_section_heading(overrides.get('spotlight_label') or EMAIL_HIGHLIGHTS_LABEL, top=32))
+        highlight_rows = []
+        for item, run_label in highlights:
+            weekday = datetime.strptime(item.date, '%b %d %Y').strftime('%a')
+            highlight_rows.append(_email_highlight_html(item, run_label or f"{weekday} {format_event_time(item.time)}"))
+        blocks.append(_email_ruled_block(''.join(highlight_rows), top=10))
+
+    schedule_label = overrides.get('schedule_label') or (EMAIL_SCHEDULE_LABEL if highlights else '')
+    if schedule_label and games_by_date:
+        blocks.append(_email_section_heading(schedule_label, top=36))
+
+    empty_day_template = overrides.get('empty_day_template') or EMAIL_EMPTY_DAY_TEMPLATE
+    all_dates = sorted(
+        list(games_by_date.keys()) + get_missing_weekdays(games_by_date, start_date, end_date),
+        key=lambda value: datetime.strptime(value, '%b %d %Y'),
+    )
+    previous_month = datetime.strptime(start_date, '%Y-%m-%d').month
+    for index, date_str in enumerate(all_dates):
         date_obj = datetime.strptime(date_str, '%b %d %Y')
-        formatted_date = date_obj.strftime('%A, %B %d')
-
-        # Add subtle spacing between days
-        if i > 0:
-            html += '''
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="body-bg" style="background:#f5f5f5;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td style="padding:6px 0;"></td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-'''
-
-        html += f'''
-          <!-- {formatted_date.upper()} -->
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="body-bg" style="background:#f5f5f5;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td style="padding:16px 0 0 0;">
-                      <h3 class="day-title day-heading text-primary" style="margin:0 0 12px 0;color:#041e42;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-weight:700;font-size:20px;line-height:26px;">
-                        {formatted_date}
-                      </h3>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding:0 0 24px 0;">
-                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="card-bg" style="border:1px solid #e5e7eb;border-radius:10px;background:#ffffff;">
-                        <tr>
-                          <td style="padding:18px 20px;">
-                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-'''
-
-        if not has_games:
-            html += f'''
-                              <tr>
-                                <td style="padding:12px 0;text-align:center;">
-                                  <div style="color:#9ca3af;font-size:14px;line-height:20px;font-family:'Red Hat Text',Arial,sans-serif;">
-                                    {escape_html(empty_day_template.format(weekday=date_obj.strftime('%A')))}
-                                  </div>
-                                </td>
-                              </tr>
-'''
+        top = 12 if index == 0 and schedule_label else (24 if index == 0 else 22)
+        show_month = date_obj.month != previous_month
+        previous_month = date_obj.month
+        if date_str in games_by_date:
+            day_rows = _email_day_rows(games_by_date[date_str])
+            rows_html = ''.join(
+                _email_row_html(
+                    item,
+                    '<br />'.join(_email_time_html(time_text) for time_text in times),
+                    rule_below=row_index < len(day_rows) - 1,
+                )
+                for row_index, (item, times) in enumerate(day_rows)
+            )
+            blocks.append(_email_day_html(date_obj, rows_html, show_month=show_month, empty=False, top=top))
         else:
-            if featured_games:
-                html += f'''
-                              <tr>
-                                <td style="padding-bottom:8px;">
-                                  <div style="font-size:11px;letter-spacing:.28em;color:#a11919;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;font-weight:600;">{spotlight_label}</div>
-                                </td>
-                              </tr>
-'''
-                for item in featured_games:
-                    if isinstance(item, Event):
-                        html += generate_featured_event_card_html(item, icon_base_url=icon_base_url)
-                    else:
-                        html += generate_featured_game_card_html(item, icon_base_url=icon_base_url)
+            empty_text = escape_html(empty_day_template.replace('{weekday}', date_obj.strftime('%A')))
+            rows_html = f'''
+<tr><td class="i2" style="padding:12px 0;font-size:14px;line-height:20px;color:{EMAIL_INK_MUTED};">{empty_text}</td></tr>'''
+            blocks.append(_email_day_html(date_obj, rows_html, show_month=show_month, empty=True, top=top))
 
-            if other_games:
-                label = schedule_label if not featured_games else also_on_schedule_label
-                html += f'''
-                              <tr>
-                                <td style="padding:{'14px' if featured_games else '0'} 0 6px 0;">
-                                  <div style="font-size:11px;letter-spacing:.22em;color:#6b7280;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;font-weight:500;">{label}</div>
-                                </td>
-                              </tr>
-'''
-                for item in other_games:
-                    if isinstance(item, Event):
-                        html += generate_other_event_list_item_html(item)
-                    else:
-                        html += generate_other_game_list_item_html(item)
+    if overrides.get('cta_title') or overrides.get('cta_text') or overrides.get('cta_eyebrow'):
+        closing_title = (
+            f'<h2 class="i" style="{_EMAIL_HEADING_STYLE}margin-bottom:8px;">{escape_html(overrides["cta_title"])}</h2>'
+            if overrides.get('cta_title')
+            else ''
+        )
+        lead = overrides.get('cta_eyebrow', '')
+        if lead and lead[-1] not in '.!?:':
+            lead += '.'
+        lead_html = f'<strong class="i" style="color:{EMAIL_INK};">{escape_html(lead)}</strong> ' if lead else ''
+        closing_text = (
+            f'<p class="i2" style="margin:0;font-size:15px;line-height:23px;color:{EMAIL_INK_SOFT};">{lead_html}{format_copy_html(overrides.get("cta_text", ""))}</p>'
+            if lead_html or overrides.get('cta_text')
+            else ''
+        )
+        blocks.append(f'''
+<tr><td class="px" style="padding:36px 28px 0 28px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="k" style="border-top:2px solid {EMAIL_INK};padding:16px 0 0 0;">{closing_title}{closing_text}</td></tr></table>
+</td></tr>''')
 
-        html += '''                            </table>
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-'''
+    blocks.append(f'''
+<tr><td class="px" style="padding:36px 28px 32px 28px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="r i2" style="border-top:1px solid {EMAIL_RULE};padding:16px 0 0 0;font-size:13px;line-height:20px;color:{EMAIL_INK_MUTED};">
+Times and places can change. The latest schedules and scores are on the <a class="i" href="{ATHLETICS_SCHEDULE_URL}" style="color:{EMAIL_INK};text-decoration:underline;">Kent Denver athletics site</a>.<br />Student Leadership Media Team
+</td></tr></table>
+</td></tr>''')
 
-    # Call to Action and Footer
-    html += f'''
-
-          <!-- CALL TO ACTION -->
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="body-bg" style="background:#f5f5f5;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td style="padding:8px 0 28px 0;">
-                      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="card-bg" style="border-radius:10px;border:1px solid #e5e7eb;background:#ffffff;overflow:hidden;">
-                        <tr>
-                          <td style="height:4px;background:#13cf97;font-size:1px;line-height:1px;">&nbsp;</td>
-                        </tr>
-                        <tr>
-                          <td style="padding:24px 28px;">
-                            <div style="font-size:11px;letter-spacing:.22em;color:#13cf97;text-transform:uppercase;font-family:'Red Hat Text',Arial,sans-serif;font-weight:600;">{cta_eyebrow}</div>
-                            <div class="text-primary" style="margin:10px 0 8px 0;color:#041e42;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-weight:700;font-size:22px;line-height:28px;">
-                              {cta_title}
-                            </div>
-                            <p class="text-secondary" style="margin:0 0 16px 0;color:#4b5563;font-size:14px;line-height:22px;font-family:'Red Hat Text',Arial,sans-serif;">
-                              {cta_text}
-                            </p>
-                            <table role="presentation" cellpadding="0" cellspacing="0">
-                              <tr>
-                                <td class="cta-button" style="border-radius:6px;background:#041e42;">
-                                  <a href="https://www.kentdenver.org/athletics-wellness/schedules-and-scores" style="display:inline-block;padding:12px 24px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;font-family:'Red Hat Text',Arial,sans-serif;" aria-label="View full schedules and scores on Kent Denver athletics page">View Full Schedule</a>
-                                </td>
-                              </tr>
-                            </table>
-                          </td>
-                        </tr>
-                      </table>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-
-          <!-- FOOTER -->
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="footer-bg" style="background:#041e42;">
-            <tr>
-              <td>
-                <table role="presentation" class="inner" align="center" width="720" cellpadding="0" cellspacing="0" style="width:92%;max-width:720px;margin:0 auto;">
-                  <tr>
-                    <td style="padding:24px 0 32px 0;">
-                      <p style="margin:0 0 10px 0;color:#e2e8f0;font-size:13px;line-height:20px;font-family:'Red Hat Text',Arial,sans-serif;">
-                        For complete schedules, directions, and updates, <a href="https://www.kentdenver.org/athletics-wellness/schedules-and-scores" style="color:#93c5fd;text-decoration:underline;" aria-label="Visit Kent Denver athletics page for schedules and scores">visit our athletics page</a>.
-                      </p>
-                      <p style="margin:0;color:#9ca3af;font-size:12px;line-height:18px;font-family:'Red Hat Text',Arial,sans-serif;">
-                        — Student Leadership Media Team
-                      </p>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-
-        </td>
-      </tr>
-    </table>
-  </body>
+    return f'''<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office" lang="en" xml:lang="en">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="x-apple-disable-message-reformatting" />
+<meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no" />
+<meta name="color-scheme" content="light dark" />
+<meta name="supported-color-schemes" content="light dark" />
+<meta name="has-arts-events" content="{str(has_arts_events).lower()}" />
+<title>{title_text}</title>
+<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><![endif]-->
+<!--[if !mso]><!--><link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&amp;family=Red+Hat+Text:wght@400;600;700&amp;display=swap" rel="stylesheet" type="text/css" /><!--<![endif]-->
+<style type="text/css">
+:root {{ color-scheme: light dark; supported-color-schemes: light dark; }}
+body {{ margin: 0; padding: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }}
+table, td {{ mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
+img {{ border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic; }}
+a[x-apple-data-detectors] {{ color: inherit !important; text-decoration: none !important; }}
+@media only screen and (max-width: 620px) {{
+  .outer {{ padding: 0 !important; }}
+  .px {{ padding-left: 20px !important; padding-right: 20px !important; }}
+  .h1 {{ font-size: 26px !important; line-height: 29px !important; }}
+  .dc {{ width: 52px !important; }}
+  .tc {{ width: 70px !important; }}
+  .num {{ font-size: 34px !important; line-height: 36px !important; }}
+}}
+@media (prefers-color-scheme: dark) {{
+  .bg {{ background-color: #0a1220 !important; }}
+  .card {{ background-color: #111c2e !important; }}
+  .i {{ color: #eef2f8 !important; }}
+  .i2 {{ color: #aebbd0 !important; }}
+  .r {{ border-color: #2a3a55 !important; }}
+  .k {{ border-color: #c9d3e2 !important; }}
+  .h {{ color: #ff8c8c !important; }}
+  .sw {{ outline: 1px solid #6d7f9e !important; }}
+}}
+</style>
+<!--[if mso]><style type="text/css">td, p, a, span, strong, h1, h2, h3 {{ font-family: Arial, sans-serif !important; mso-line-height-rule: exactly; }} h1, h2 {{ font-family: Georgia, serif !important; }} .num {{ font-family: 'Times New Roman', serif !important; }}</style><![endif]-->
+</head>
+<body class="bg i" style="margin:0;padding:0;background-color:{EMAIL_GROUND};color:{EMAIL_INK};">
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{preheader}{'&#847;&zwnj;&nbsp;' * 40}</div>
+<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{EMAIL_GROUND}" style="background-color:{EMAIL_GROUND};">
+<tr><td class="outer" align="center" style="padding:28px 0;">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" class="card i" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;margin:0 auto;background-color:#ffffff;font-family:{EMAIL_SANS};color:{EMAIL_INK};">{''.join(blocks)}
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
 </html>'''
-
-    return html
 
 if __name__ == '__main__':
     main()

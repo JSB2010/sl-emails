@@ -203,7 +203,16 @@ def source_event_to_poster_event(source_event: Any, is_varsity_game: Callable[[s
             badge="EVENT",
             priority=4,
             accent=SOURCE_ACCENTS["arts"],
-            audiences=infer_audiences({"title": title, "team": team, "audiences": getattr(source_event, "audiences", None)}, source="arts"),
+            audiences=infer_audiences(
+                {
+                    "title": title,
+                    "team": team,
+                    "date": normalize_to_iso_date(getattr(source_event, "date", "")),
+                    "time": getattr(source_event, "time", ""),
+                    "audiences": getattr(source_event, "audiences", None),
+                },
+                source="arts",
+            ),
             team=team,
             metadata={"source_type": "arts", "raw_category": category},
         )

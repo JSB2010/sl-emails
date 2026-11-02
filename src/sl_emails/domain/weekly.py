@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import timedelta
+import re
 from typing import Any
 from uuid import uuid4
 
-from .dates import default_send_date_for_week, iso_to_date, week_end_for, week_start_for
+from .dates import default_send_date_for_week, iso_to_date, time_sort_key, week_end_for, week_start_for
 from .iconography import normalize_icon_key
 from .styling import SOURCE_ACCENTS
 
@@ -183,9 +184,31 @@ def normalize_subject_overrides(raw: Any) -> dict[str, str]:
 
 def looks_middle_school(label: str) -> bool:
     value = label.lower()
-    indicators = ["middle school", " ms ", " 6th", " 7th", " 8th", "sixth", "seventh", "eighth"]
+    # " jr." catches the Middle School musicals ("Annie Jr.", "Elf Jr.").
+    indicators = ["middle school", " ms ", " 6th", " 7th", " 8th", "sixth", "seventh", "eighth", " jr. ", " jr "]
     padded = f" {value} "
     return any(indicator in padded for indicator in indicators)
+
+
+def looks_upper_school(label: str) -> bool:
+    return "upper school" in label.lower()
+
+
+# Arts-calendar entries that are notices rather than shows: exhibit markers, webinars, conferences.
+ARTS_NOTICE_PATTERN = re.compile(r"\b(opens|closes|ends|starts|webinar|symposium)\b", re.IGNORECASE)
+
+
+def is_family_show(title: str, date_text: str, time_text: str) -> bool:
+    """An evening or weekend arts event, which families from either division can come to."""
+    if ARTS_NOTICE_PATTERN.search(title):
+        return False
+    try:
+        if iso_to_date(date_text).weekday() >= 5:
+            return True
+    except ValueError:
+        pass
+    minutes, _ = time_sort_key(time_text)
+    return 17 * 60 <= minutes < 24 * 60
 
 
 def infer_audiences(payload: dict[str, Any], *, source: str) -> list[str]:
@@ -203,8 +226,14 @@ def infer_audiences(payload: dict[str, Any], *, source: str) -> list[str]:
         return list(AUDIENCES)
     if looks_middle_school(label):
         return ["middle-school"]
-    if source in {"athletics", "arts"}:
+    if source == "athletics":
         return ["upper-school"]
+    if source == "arts":
+        # Evening and weekend shows go to every family; school-day shows and notices stay with Upper School.
+        date_text = str(payload.get("start_date") or payload.get("date") or "")
+        time_text = str(payload.get("time_text") or payload.get("time") or "")
+        if looks_upper_school(label) or not is_family_show(label, date_text, time_text):
+            return ["upper-school"]
     return list(AUDIENCES)
 
 

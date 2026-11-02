@@ -14,6 +14,7 @@ from sl_emails.services.gemini_copy import GeminiCopyError, generate_week_copy
 from sl_emails.services.request_store import event_payload_for_request
 from sl_emails.services.weekly_ingest import WeeklyIngestResult, WeeklySourceFetchError, scheduled_ingest_week, source_refresh_week
 from sl_emails.services.weekly_outputs import build_weekly_email_outputs as render_weekly_email_outputs
+from sl_emails.services.weekly_outputs import renderable_events_for_audience
 from sl_emails.services.weekly_store import build_blank_week_payload
 from sl_emails.web.request_protection import HONEYPOT_FIELD, RequestProtectionError, first_forwarded_ip
 
@@ -635,6 +636,11 @@ def sender_output(week_id: str) -> Any:
             "approved": False,
             "sent": week.sent,
             "delivery": week.delivery,
+            # Lets Apps Script tell a forgotten approval from a week with nothing to send.
+            "audience_event_counts": {
+                name: len(renderable_events_for_audience(week, name, generate_games_module=generate_games))
+                for name in ("middle-school", "upper-school")
+            },
         }
         if audience:
             payload["output"] = None

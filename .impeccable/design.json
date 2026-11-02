@@ -1,0 +1,549 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-01T22:22:12+00:00",
+  "title": "Design System: Kent Denver Weekly Email",
+  "extensions": {
+    "colorMeta": {
+      "kds-navy": {
+        "role": "primary",
+        "displayName": "KDS Navy",
+        "canonical": "#041e42",
+        "tonalRamp": [
+          "#042148",
+          "#083a7f",
+          "#0b53b6",
+          "#0e6ced",
+          "#428df4",
+          "#79aef7",
+          "#b0cffa",
+          "#e7f0fe"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft Ink",
+        "canonical": "#3d4f6e",
+        "tonalRamp": [
+          "#1b2331",
+          "#303e57",
+          "#45597c",
+          "#5a74a2",
+          "#7e93b8",
+          "#a4b3cc",
+          "#c9d2e1",
+          "#eff1f6"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#5a6a85",
+        "tonalRamp": [
+          "#1f242e",
+          "#364050",
+          "#4e5c73",
+          "#657796",
+          "#8896ae",
+          "#aab4c6",
+          "#cdd3dd",
+          "#f0f2f5"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Navy Hairline",
+        "canonical": "#d5dbe4",
+        "tonalRamp": [
+          "#1e252f",
+          "#354052",
+          "#4c5c76",
+          "#627899",
+          "#8596b1",
+          "#a9b5c7",
+          "#ccd3de",
+          "#eff2f5"
+        ]
+      },
+      "kds-red": {
+        "role": "secondary",
+        "displayName": "KDS Red",
+        "canonical": "#a11919",
+        "tonalRamp": [
+          "#420a0a",
+          "#751212",
+          "#a71a1a",
+          "#da2222",
+          "#e45252",
+          "#ec8484",
+          "#f4b6b6",
+          "#fce9e9"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Gate Gray",
+        "canonical": "#eceff3",
+        "tonalRamp": [
+          "#1e252f",
+          "#344153",
+          "#4b5d76",
+          "#617a9a",
+          "#8498b1",
+          "#a8b6c8",
+          "#ccd4df",
+          "#eff2f5"
+        ]
+      },
+      "card-stock": {
+        "role": "neutral",
+        "displayName": "Card Stock",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#434343",
+          "#616161",
+          "#7e7e7e",
+          "#9b9b9b",
+          "#b8b8b8",
+          "#d5d5d5",
+          "#f2f2f2"
+        ]
+      },
+      "masthead-subline": {
+        "role": "neutral",
+        "displayName": "Masthead Subline",
+        "canonical": "#c3ccda",
+        "tonalRamp": [
+          "#1d242f",
+          "#334053",
+          "#4a5c77",
+          "#60779b",
+          "#8396b3",
+          "#a7b4c9",
+          "#cbd3df",
+          "#eff2f5"
+        ]
+      },
+      "swatch-green": {
+        "role": "tertiary",
+        "displayName": "Soccer Green",
+        "canonical": "#13cf97",
+        "tonalRamp": [
+          "#064633",
+          "#0b7b5a",
+          "#10b181",
+          "#15e6a8",
+          "#47eebd",
+          "#7df3d0",
+          "#b2f8e3",
+          "#e8fdf7"
+        ]
+      },
+      "swatch-blue": {
+        "role": "tertiary",
+        "displayName": "Field Hockey Blue",
+        "canonical": "#0066ff",
+        "tonalRamp": [
+          "#001f4c",
+          "#003687",
+          "#004dc1",
+          "#0065fb",
+          "#3787ff",
+          "#71aaff",
+          "#abcdff",
+          "#e6f0ff"
+        ]
+      },
+      "swatch-yellow": {
+        "role": "tertiary",
+        "displayName": "Court Yellow",
+        "canonical": "#f2b900",
+        "tonalRamp": [
+          "#4c3a00",
+          "#876700",
+          "#c19400",
+          "#fbc000",
+          "#ffd037",
+          "#ffde71",
+          "#ffebab",
+          "#fff9e6"
+        ]
+      },
+      "swatch-deep-green": {
+        "role": "tertiary",
+        "displayName": "Fairway Green",
+        "canonical": "#0b8a64",
+        "tonalRamp": [
+          "#064733",
+          "#0a7d5a",
+          "#0eb382",
+          "#13e9a9",
+          "#45f0bd",
+          "#7bf5d0",
+          "#b1f9e3",
+          "#e7fdf7"
+        ]
+      },
+      "swatch-sky": {
+        "role": "tertiary",
+        "displayName": "Pool Sky",
+        "canonical": "#66a3ff",
+        "tonalRamp": [
+          "#001f4c",
+          "#003687",
+          "#004dc1",
+          "#0064fb",
+          "#3787ff",
+          "#71aaff",
+          "#abcdff",
+          "#e6f0ff"
+        ]
+      },
+      "swatch-slate": {
+        "role": "tertiary",
+        "displayName": "Trail Slate",
+        "canonical": "#8a9bb5",
+        "tonalRamp": [
+          "#1e242f",
+          "#344053",
+          "#4b5c76",
+          "#61789a",
+          "#8496b1",
+          "#a8b5c8",
+          "#ccd3df",
+          "#eff2f5"
+        ]
+      },
+      "swatch-dark-gray": {
+        "role": "tertiary",
+        "displayName": "Gridiron Gray",
+        "canonical": "#373737",
+        "tonalRamp": [
+          "#262626",
+          "#434343",
+          "#616161",
+          "#7e7e7e",
+          "#9b9b9b",
+          "#b8b8b8",
+          "#d5d5d5",
+          "#f2f2f2"
+        ]
+      },
+      "swatch-arts-navy": {
+        "role": "tertiary",
+        "displayName": "Stage Navy",
+        "canonical": "#0c3a6b",
+        "tonalRamp": [
+          "#082545",
+          "#0e4279",
+          "#135eae",
+          "#197be2",
+          "#4b98eb",
+          "#7fb6f1",
+          "#b4d4f7",
+          "#e8f2fc"
+        ]
+      },
+      "dark-ground": {
+        "role": "neutral",
+        "displayName": "Dark Ground",
+        "canonical": "#0a1220",
+        "tonalRamp": [
+          "#12213a",
+          "#203a67",
+          "#2e5393",
+          "#3c6cc0",
+          "#668dcf",
+          "#93aedd",
+          "#bfcfeb",
+          "#ecf0f9"
+        ]
+      },
+      "dark-card": {
+        "role": "neutral",
+        "displayName": "Dark Card",
+        "canonical": "#111c2e",
+        "tonalRamp": [
+          "#152238",
+          "#243c62",
+          "#34568d",
+          "#4470b8",
+          "#6d90c9",
+          "#97b0d9",
+          "#c2d0e8",
+          "#ecf1f8"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Dark Ink",
+        "canonical": "#eef2f8",
+        "tonalRamp": [
+          "#162336",
+          "#273e5f",
+          "#385889",
+          "#4973b2",
+          "#7192c5",
+          "#9ab2d6",
+          "#c4d2e7",
+          "#edf1f8"
+        ]
+      },
+      "dark-ink-soft": {
+        "role": "neutral",
+        "displayName": "Dark Soft Ink",
+        "canonical": "#aebbd0",
+        "tonalRamp": [
+          "#1c2430",
+          "#313f55",
+          "#475b7a",
+          "#5c769f",
+          "#8095b5",
+          "#a5b4cb",
+          "#cad2e0",
+          "#eff1f6"
+        ]
+      },
+      "dark-hairline": {
+        "role": "neutral",
+        "displayName": "Dark Hairline",
+        "canonical": "#2a3a55",
+        "tonalRamp": [
+          "#192333",
+          "#2d3e5a",
+          "#405881",
+          "#5373a8",
+          "#7992bd",
+          "#a0b2d0",
+          "#c7d1e3",
+          "#eef1f7"
+        ]
+      },
+      "dark-heavy-rule": {
+        "role": "neutral",
+        "displayName": "Dark Heavy Rule",
+        "canonical": "#c9d3e2",
+        "tonalRamp": [
+          "#1b2432",
+          "#2f3f58",
+          "#435b7e",
+          "#5876a4",
+          "#7d95b9",
+          "#a3b4cd",
+          "#c8d3e2",
+          "#eef1f6"
+        ]
+      },
+      "dark-home": {
+        "role": "secondary",
+        "displayName": "Dark HOME Red",
+        "canonical": "#ff8c8c",
+        "tonalRamp": [
+          "#4c0000",
+          "#870000",
+          "#c10000",
+          "#fb0000",
+          "#ff3737",
+          "#ff7171",
+          "#ffabab",
+          "#ffe6e6"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Masthead title only."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings and staff copy titles."
+      },
+      "numeral": {
+        "displayName": "Numeral",
+        "purpose": "Day date numeral in the left column; lining figures."
+      },
+      "body-lead": {
+        "displayName": "Body Lead",
+        "purpose": "One-line week summary."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Schedule row first line and highlight line."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Row detail line in soft ink."
+      },
+      "time": {
+        "displayName": "Time",
+        "purpose": "Time column and highlight lead-ins; tabular figures."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Weekday and month above/below the numeral."
+      },
+      "home-mark": {
+        "displayName": "Home Mark",
+        "purpose": "The red HOME status mark; the only tracked-caps text."
+      },
+      "footnote": {
+        "displayName": "Footnote",
+        "purpose": "Footer."
+      }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "620px"
+      }
+    ],
+    "emailConstraints": {
+      "cardWidth": "600px",
+      "gmailClipBudget": "~102KB",
+      "darkModeClasses": {
+        "i": "primary ink -> #eef2f8",
+        "i2": "soft/muted ink -> #aebbd0",
+        "r": "hairline -> #2a3a55",
+        "k": "heavy rule -> #c9d3e2",
+        "h": "HOME -> #ff8c8c",
+        "sw": "swatch, 1px #6d7f9e outline",
+        "bg": "ground -> #0a1220",
+        "card": "card -> #111c2e"
+      },
+      "msoOverrides": "Arial for text, Georgia for h1/h2, Times New Roman for .num, mso-line-height-rule exactly; 600px ghost table; swatch mso-hide:all",
+      "fallbackStacks": {
+        "serif": "'Crimson Pro',Georgia,'Times New Roman',serif",
+        "numerals": "'Crimson Pro','Times New Roman',Times,serif",
+        "sans": "'Red Hat Text','Helvetica Neue',Helvetica,Arial,sans-serif"
+      },
+      "noSvg": true
+    }
+  },
+  "components": [
+    {
+      "name": "Masthead",
+      "kind": "custom",
+      "refersTo": "masthead",
+      "description": "Navy band with the KD mark, Display title, division and date subline; closed by the 4px red rule.",
+      "html": "<div class=\"ds-mast\"><div class=\"ds-mast-logo\">KD</div><div><h1 class=\"ds-mast-title\">This Week at <span class=\"ds-nw\">Kent Denver</span></h1><p class=\"ds-mast-sub\">Upper School · September 14–20, 2026</p></div></div><div class=\"ds-mast-rule\"></div>",
+      "css": ".ds-mast{display:flex;align-items:center;gap:18px;background:#041e42;padding:26px 28px 24px;max-width:600px;font-family:'Red Hat Text','Helvetica Neue',Helvetica,Arial,sans-serif;} .ds-mast-logo{width:64px;height:56px;border:2px solid #fff;color:#fff;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-size:28px;display:flex;align-items:center;justify-content:center;} .ds-mast-title{margin:0;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-size:30px;line-height:33px;font-weight:600;color:#fff;} .ds-nw{white-space:nowrap;} .ds-mast-sub{margin:6px 0 0;font-size:14px;line-height:20px;color:#c3ccda;} .ds-mast-rule{height:4px;background:#a11919;max-width:656px;}"
+    },
+    {
+      "name": "Section Heading",
+      "kind": "custom",
+      "refersTo": "section-heading",
+      "description": "Crimson Pro headline over a 2px navy rule that opens a ruled block.",
+      "html": "<div class=\"ds-sec\"><h2 class=\"ds-sec-h\">Worth the trip</h2><div class=\"ds-sec-rule\"></div></div>",
+      "css": ".ds-sec{max-width:544px;} .ds-sec-h{margin:0 0 10px;font-family:'Crimson Pro',Georgia,'Times New Roman',serif;font-size:22px;line-height:27px;font-weight:600;color:#041e42;} .ds-sec-rule{border-top:2px solid #041e42;}"
+    },
+    {
+      "name": "Day Block",
+      "kind": "card",
+      "refersTo": "day-column",
+      "description": "One weekday: heavy navy rule, weekday over big lining numeral at left, ruled timetable rows at right.",
+      "html": "<div class=\"ds-day\"><div class=\"ds-day-col\"><span class=\"ds-day-wd\">Tue</span><br><span class=\"ds-day-num\">15</span></div><div class=\"ds-day-rows\"><div class=\"ds-row\"><div class=\"ds-time\">3:30 PM</div><div class=\"ds-ev\"><span class=\"ds-sw\" style=\"background:#66a3ff\"></span><strong>Girls’ Tennis</strong> Varsity&nbsp;&nbsp;<span class=\"ds-home\">HOME</span><br><span class=\"ds-det\">vs. Denver East High School · Kent Denver Tennis Courts</span></div></div><div class=\"ds-row ds-last\"><div class=\"ds-time\">4:00 PM</div><div class=\"ds-ev\"><span class=\"ds-sw\" style=\"background:#0066ff\"></span><strong>Field Hockey</strong> Varsity<br><span class=\"ds-det\">at Colorado Academy</span></div></div></div></div>",
+      "css": ".ds-day{display:flex;border-top:2px solid #041e42;max-width:544px;color:#041e42;font-family:'Red Hat Text','Helvetica Neue',Helvetica,Arial,sans-serif;} .ds-day-col{width:64px;flex:none;padding-top:11px;} .ds-day-wd{font-size:13px;line-height:16px;font-weight:600;} .ds-day-num{font-family:'Crimson Pro','Times New Roman',Times,serif;font-size:40px;line-height:42px;font-weight:600;font-variant-numeric:lining-nums;} .ds-day-rows{flex:1;} .ds-row{display:flex;border-bottom:1px solid #d5dbe4;} .ds-row.ds-last{border-bottom:0;} .ds-row:hover{background:#f6f8fb;} .ds-time{width:78px;flex:none;padding:11px 10px 11px 0;font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;} .ds-ev{padding:11px 0;font-size:15px;line-height:21px;} .ds-ev strong{font-weight:600;} .ds-sw{display:inline-block;width:8px;height:8px;margin:0 7px 2px 0;vertical-align:middle;} .ds-det{font-size:14px;line-height:20px;color:#3d4f6e;} .ds-home{color:#a11919;font-size:11px;font-weight:700;letter-spacing:.06em;}"
+    },
+    {
+      "name": "Highlight Row",
+      "kind": "custom",
+      "refersTo": "highlight-row",
+      "description": "A single run-on \"Worth the trip\" line: day and time lead, event, venue in soft ink, HOME if home.",
+      "html": "<div class=\"ds-hl\"><span class=\"ds-hl-when\">Mon 6:30 PM</span>&nbsp;&nbsp; <strong>Girls’ Volleyball</strong> vs.&nbsp;Colorado&nbsp;Academy<span class=\"ds-hl-v\"> · Kent&nbsp;Denver&nbsp;Gym</span>&nbsp;&nbsp;<span class=\"ds-home\">HOME</span></div>",
+      "css": ".ds-hl{max-width:544px;padding:10px 0;border-bottom:1px solid #d5dbe4;font-size:15px;line-height:22px;color:#041e42;font-family:'Red Hat Text','Helvetica Neue',Helvetica,Arial,sans-serif;} .ds-hl strong,.ds-hl-when{font-weight:600;} .ds-hl-when{font-variant-numeric:tabular-nums;white-space:nowrap;} .ds-hl-v{color:#3d4f6e;} .ds-home{color:#a11919;font-size:11px;font-weight:700;letter-spacing:.06em;}"
+    },
+    {
+      "name": "HOME Mark",
+      "kind": "chip",
+      "refersTo": "home-mark",
+      "description": "The only red text: a tracked uppercase status mark after a home game.",
+      "html": "<span class=\"ds-home\">HOME</span>",
+      "css": ".ds-home{font-family:'Red Hat Text','Helvetica Neue',Helvetica,Arial,sans-serif;color:#a11919;font-size:11px;font-weight:700;letter-spacing:.06em;}"
+    },
+    {
+      "name": "Sport Swatch",
+      "kind": "chip",
+      "refersTo": "sport-swatch",
+      "description": "8px square of sport color before the team name; the only place sport color appears.",
+      "html": "<span class=\"ds-sw\" style=\"background:#13cf97\"></span><span class=\"ds-sw\" style=\"background:#0066ff\"></span><span class=\"ds-sw\" style=\"background:#f2b900\"></span><span class=\"ds-sw\" style=\"background:#0b8a64\"></span><span class=\"ds-sw\" style=\"background:#66a3ff\"></span><span class=\"ds-sw\" style=\"background:#8a9bb5\"></span><span class=\"ds-sw\" style=\"background:#373737\"></span><span class=\"ds-sw\" style=\"background:#0c3a6b\"></span>",
+      "css": ".ds-sw{display:inline-block;width:8px;height:8px;margin:0 7px 2px 0;vertical-align:middle;}"
+    },
+    {
+      "name": "Text Link",
+      "kind": "button",
+      "refersTo": "footer",
+      "description": "Underlined navy link, used for \"More details\" and the athletics site; there are no buttons in this system.",
+      "html": "<p class=\"ds-foot\">Times and places can change. The latest schedules and scores are on the <a class=\"ds-link\" href=\"#\">Kent Denver athletics site</a>.<br>Student Leadership Media Team</p>",
+      "css": ".ds-foot{max-width:544px;margin:0;border-top:1px solid #d5dbe4;padding-top:16px;font-family:'Red Hat Text','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#5a6a85;} .ds-link{color:#041e42;text-decoration:underline;} .ds-link:hover{color:#3d4f6e;} .ds-link:focus-visible{outline:2px solid #041e42;outline-offset:2px;}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Pocket Season Card",
+    "overview": "The email reads like the folded schedule card an athletic department hands out at the gate, opened to a single week. Two inks print on white card stock: KDS navy carries every word, rule, and numeral; KDS red appears only as the masthead rule and the HOME mark. Hierarchy comes from the data and from rules, not from boxes: one heavy navy rule opens each block, navy-tinted hairlines separate rows, and each day's date stands as a big serif numeral in a left column beside its ruled timetable.\n\nDensity is a timetable's density: every event for the audience is listed, two lines per row (who, then against whom and where), with tabular times in a fixed column. A short \"Worth the trip\" list of up to four events sits above the full schedule, as single run-on lines under the same heavy rule. Copy fields staff leave blank render nothing.\n\nThe world is built inside email-client constraints, and those constraints are part of the system: table layout and inline styles, no SVG, a 600px card, a 620px phone breakpoint, Outlook (MSO) overrides, dark-mode color classes, and Georgia / Times New Roman / Arial fallbacks that must look intended because Gmail ignores the web fonts.",
+    "keyCharacteristics": [
+      "Two inks (navy for everything, red only for HOME and the masthead rule) on white card stock over a pale gray ground.",
+      "Ruled, not boxed: a 2px navy rule opens each block; 1px hairlines separate rows; no nested cards, chips, or pills.",
+      "Crimson Pro for headings and lining date numerals; Red Hat Text for rows, with tabular times.",
+      "Sport identity only as an 8px square swatch before the team name.",
+      "Square corners everywhere; no shadows.",
+      "Every fallback stack (Gmail, Outlook, Apple Mail dark) is designed, not tolerated."
+    ],
+    "rules": [
+      {
+        "name": "The Two Inks Rule",
+        "body": "Navy prints everything; red prints only the masthead rule and HOME. If a new element wants red, it is wrong.",
+        "section": "colors"
+      },
+      {
+        "name": "The Swatch-Only Rule",
+        "body": "Sport color never tints text, rules, backgrounds, or borders. It lives in one 8px square before the team name, and Outlook hides it (`mso-hide:all`) rather than render it badly.",
+        "section": "colors"
+      },
+      {
+        "name": "The Dark Class Rule",
+        "body": "Every colored inline style carries its dark-mode class: `i` (primary ink), `i2` (soft/muted ink), `r` (hairline rows), `k` (heavy rules), `h` (HOME), `sw` (swatch, gains a 1px outline), `bg` / `card` (surfaces). An inline color without its class breaks Apple Mail dark mode.",
+        "section": "colors"
+      },
+      {
+        "name": "The Lining Numerals Rule",
+        "body": "Date numerals fall back to Times New Roman, not Georgia, because Georgia's figures are old-style. Keep the separate numeral stack.",
+        "section": "typography"
+      },
+      {
+        "name": "The Designed Fallback Rule",
+        "body": "Gmail strips the web fonts, so Georgia headings and Arial rows are what most readers see. Judge every change in the fallback render first. Outlook is forced explicitly: Arial for text, Georgia for h1/h2, Times New Roman for numerals, `mso-line-height-rule: exactly`.",
+        "section": "typography"
+      },
+      {
+        "name": "The No-Orphan Rule",
+        "body": "Names, places, and levels break only between ` · ` parts: short detail parts (28 characters or fewer) are bound with no-break spaces, a level's last two words stay together, and HOME stays glued to the word before it.",
+        "section": "typography"
+      },
+      {
+        "name": "The Ruled Not Boxed Rule",
+        "body": "Structure comes from horizontal rules alone. No borders around rows, no boxes inside the card, no background fills on rows or sections.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep everything in tables with inline styles, with the 600px MSO ghost table and the 620px breakpoint overrides (`px`, `h1`, `dc`, `tc`, `num`).",
+      "Do pair every inline color with its dark-mode class (`i`, `i2`, `r`, `k`, `h`, `sw`, `bg`, `card`).",
+      "Do check the Gmail fallback render (Georgia, Times New Roman, Arial) before the web-font render.",
+      "Do open each block with a 2px navy rule and separate rows with 1px hairlines.",
+      "Do show sport identity only with the 8px swatch, choosing from the brand-accent swatch set in `EMAIL_MARKER_COLORS`.",
+      "Do list every event and every weekday, folding repeat showings into one row.",
+      "Do keep the rendered HTML well under Gmail's ~102KB clip."
+    ],
+    "donts": [
+      "Don't use red for anything but the masthead rule and the HOME mark.",
+      "Don't put boxes inside the card: no row cards, stat chips, pills, or background-filled sections.",
+      "Don't add tracked-caps section labels or eyebrows above headings; HOME is the only tracked-caps text.",
+      "Don't use SVG or icon images; Gmail and Outlook do not render them. The KD logo PNG is the only image.",
+      "Don't render stock filler when a staff copy field is blank.",
+      "Don't add shadows or rounded corners."
+    ]
+  }
+}

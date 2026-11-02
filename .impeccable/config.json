@@ -1,0 +1,20 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "pro\",serif",
+        "createdAt": "2026-11-01T22:23:19.478Z",
+        "reason": "Claude: false positive; tail of the brand font Crimson Pro parsed from CSS font shorthand in the decision sketches; Crimson Pro is declared in DESIGN.md"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "hat text\",sans-serif",
+        "createdAt": "2026-11-01T22:23:19.499Z",
+        "reason": "Claude: false positive; tail of the brand font Red Hat Text parsed from CSS font shorthand in the decision sketches; Red Hat Text is declared in DESIGN.md"
+      }
+    ]
+  }
+}

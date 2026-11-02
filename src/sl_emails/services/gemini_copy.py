@@ -30,7 +30,7 @@ COPY_SYSTEM_INSTRUCTION = (
     "- `empty_day_template` must include the literal token {weekday}.\n"
     "- `notes` may be empty if no extra intro note is needed.\n"
     "- `spotlight_label`, `schedule_label`, and `also_on_schedule_label` should stay short.\n"
-    "- `cta_text` should sound like a short invitation to show up and support students.\n"
+    "- Blank copy fields are left out of the email entirely, so empty is always a valid answer.\n"
 )
 
 
@@ -120,12 +120,12 @@ def _build_generation_prompt(week: WeeklyDraftRecord) -> str:
         "Field guidance:\n"
         "- `heading`: optional stronger weekly heading; use the school context, not generic sports hype.\n"
         "- Each `copy_overrides_by_audience` block must be written only from that audience's scoped_events and counts.\n"
-        "- `hero_text`: one short scene-setting line that reflects that audience's biggest themes.\n"
-        "- `intro_title`: prefer calm utility titles such as 'This week at a glance' unless the week truly warrants something more specific.\n"
-        "- `intro_text`: orient the reader to what stands out for that audience in a factual, readable way.\n"
+        "- `hero_text`: one factual summary line for that audience; leave empty to use the automatic count (e.g. '19 events this week, 11 on campus.').\n"
+        "- `intro_title` and `intro_text`: leave empty unless there is something specific to say beyond the schedule itself.\n"
+        "- `spotlight_label`, `schedule_label`: leave empty to keep the defaults ('Worth the trip', 'Full schedule'). `also_on_schedule_label` is no longer shown; leave it empty.\n"
         "- If one audience has few or no events, say that plainly or keep the copy more general; do not borrow details from the other audience.\n"
         "- `subject_overrides`: tailor only when the audience mix suggests a stronger line than the default; otherwise leave empty.\n"
-        "- `cta_eyebrow`, `cta_title`, `cta_text`: short closing support prompt, but keep it subtle rather than promotional.\n\n"
+        "- `cta_eyebrow` (a few bold opening words), `cta_title`, `cta_text`: leave all three empty unless there is a concrete ask such as a ticket link or a volunteer need.\n\n"
         "Week context:\n"
         f"{_week_context_text(week)}"
     )

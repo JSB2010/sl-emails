@@ -33,12 +33,13 @@ The runtime has four main responsibilities:
 3. The app fetches athletics and arts sources, creates the draft week if it does not exist, and never overwrites an existing draft automatically.
 4. Apps Script emails the admin/ops recipients a review link to `/emails?week=<YYYY-MM-DD>`.
 5. Staff sign in with Google, review or edit the week, optionally generate Gemini copy, and approve it.
-6. Every day at 4:00 PM MT, Apps Script decides whether anything should send that day:
+6. Every day at 1:00 PM MT, Apps Script reminds admins if that day's scheduled week has events but is still unapproved.
+7. Every day at 4:00 PM MT, Apps Script decides whether anything should send that day (and emails admins if a scheduled week was skipped for lack of approval):
    - Sunday sends the default week.
    - Monday through Thursday can send postponed weeks.
    - weeks marked `skip` are suppressed
-7. Apps Script fetches `/api/emails/weeks/<week-id>/sender-output`, claims the week for sending, delivers both audience emails, and marks the week sent.
-8. If a week is approved after its scheduled window, staff can use `Send Now` on `/emails`; the Flask app calls the Apps Script web app with the shared settings-backed automation key.
+8. Apps Script fetches `/api/emails/weeks/<week-id>/sender-output`, claims the week for sending, delivers both audience emails, and marks the week sent.
+9. If a week is approved after its scheduled window, staff can use `Send Now` on `/emails`; the Flask app calls the Apps Script web app with the shared settings-backed automation key.
 
 ## Production Topology
 

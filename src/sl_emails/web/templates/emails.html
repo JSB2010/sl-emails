@@ -150,7 +150,7 @@
               </label>
               <label class="editor-span-2">
                 Intro Note
-                <textarea id="week-notes" rows="3" placeholder="Optional intro note shown in the email above the schedule."></textarea>
+                <textarea id="week-notes" rows="3" placeholder="Optional note shown under the summary line."></textarea>
               </label>
             </div>
           </section>
@@ -158,7 +158,7 @@
           <section class="editor-group">
             <div class="editor-group-head">
               <h3>Intro Copy</h3>
-              <p>Hero and lead-in text for each audience email.</p>
+              <p>Optional copy for each audience email. Blank fields are left out.</p>
             </div>
             <div class="copy-audience-tabs" role="tablist" aria-label="Copy audience">
               <button class="copy-audience-tab copy-audience-tab-active" data-copy-audience="middle-school" type="button">Middle School Copy</button>
@@ -166,53 +166,54 @@
             </div>
             <div class="editor-fields">
               <label class="editor-span-2">
-                Hero Text
-                <textarea id="copy-hero-text" rows="3" placeholder="Optional hero copy shown below the week heading."></textarea>
+                Summary Line
+                <textarea id="copy-hero-text" rows="3" placeholder="Leave blank for the automatic count, e.g. “19 events this week, 11 on campus.”"></textarea>
               </label>
               <label>
                 Intro Title
-                <input id="copy-intro-title" type="text" maxlength="80" placeholder="Defaults to “This week at a glance”." />
+                <input id="copy-intro-title" type="text" maxlength="80" placeholder="Optional heading above the intro text." />
               </label>
               <label class="editor-span-2">
                 Intro Text
-                <textarea id="copy-intro-text" rows="3" placeholder="Short summary paragraph above the schedule."></textarea>
+                <textarea id="copy-intro-text" rows="3" placeholder="Optional paragraph shown after the summary line."></textarea>
               </label>
             </div>
           </section>
 
           <section class="editor-group">
             <div class="editor-group-head">
-              <h3>Labels &amp; CTA</h3>
-              <p>Small supporting labels and the closing call to action.</p>
+              <h3>Labels &amp; Closing</h3>
+              <p>Section headings and an optional closing note.</p>
             </div>
             <div class="editor-fields">
               <label>
-                Spotlight Label
-                <input id="copy-spotlight-label" type="text" maxlength="40" placeholder="Spotlight" />
+                Highlights Heading
+                <input id="copy-spotlight-label" type="text" maxlength="40" placeholder="Worth the trip" />
               </label>
               <label>
-                Schedule Label
-                <input id="copy-schedule-label" type="text" maxlength="40" placeholder="Schedule" />
+                Schedule Heading
+                <input id="copy-schedule-label" type="text" maxlength="40" placeholder="Full schedule" />
               </label>
-              <label>
+              <!-- Retired: the old layout's "also on the schedule" list no longer exists. Kept for saved drafts. -->
+              <label hidden>
                 Also On Schedule Label
-                <input id="copy-also-label" type="text" maxlength="50" placeholder="Also on the schedule" />
+                <input id="copy-also-label" type="text" maxlength="50" />
               </label>
               <label class="editor-span-2">
                 Empty Day Message
-                <input id="copy-empty-day-template" type="text" maxlength="120" placeholder="Use {weekday} where the day name should appear." />
+                <input id="copy-empty-day-template" type="text" maxlength="120" placeholder="No events on {weekday}." />
               </label>
               <label>
-                CTA Eyebrow
-                <input id="copy-cta-eyebrow" type="text" maxlength="40" placeholder="Share The Schedule" />
+                Closing Lead-in
+                <input id="copy-cta-eyebrow" type="text" maxlength="40" placeholder="Optional bold opening words" />
               </label>
               <label>
-                CTA Title
-                <input id="copy-cta-title" type="text" maxlength="80" placeholder="Bring Someone Along" />
+                Closing Heading
+                <input id="copy-cta-title" type="text" maxlength="80" placeholder="Optional" />
               </label>
               <label class="editor-span-2">
-                CTA Text
-                <textarea id="copy-cta-text" rows="3" placeholder="Closing support prompt shown above the schedule link."></textarea>
+                Closing Text
+                <textarea id="copy-cta-text" rows="3" placeholder="Optional note before the footer. The closing only appears when one of these is filled in."></textarea>
               </label>
             </div>
           </section>

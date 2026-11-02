@@ -63,6 +63,7 @@ function buildHarness(options = {}) {
     signageDayId,
     isoWeekday,
     approved: options.senderApproved !== false,
+    audienceEventCounts: options.audienceEventCounts || null,
     delivery: senderDelivery,
     finalizeSuccess: Boolean(options.finalizeSuccess),
     senderOutputs: options.senderOutputs || {
@@ -214,6 +215,7 @@ function buildHarness(options = {}) {
             outputs: backendState.senderOutputs,
             sent: { ...backendState.sent },
             delivery: { ...backendState.delivery },
+            ...(backendState.audienceEventCounts ? { audience_event_counts: backendState.audienceEventCounts } : {}),
           });
         }
 
@@ -325,7 +327,7 @@ function buildHarness(options = {}) {
 
   vm.createContext(sandbox);
   vm.runInContext(
-    `${senderSource}\n${troubleshootingSource}\nthis.__exports = { refreshDailySignage, runSundayDraftCycle, sendSportsEmails, sendSportsEmailsManualForWeek, doPost, debugBackendConnection, setupTriggers, removeTriggers, validateConfiguration, getEffectiveConfig, getTargetMondayDate, getCurrentWeekId, getCurrentSignageDayId, resolveSendDispatch, CONFIG };`,
+    `${senderSource}\n${troubleshootingSource}\nthis.__exports = { refreshDailySignage, runSundayDraftCycle, sendApprovalReminder, sendSportsEmails, sendSportsEmailsManualForWeek, doPost, debugBackendConnection, setupTriggers, removeTriggers, validateConfiguration, getEffectiveConfig, getTargetMondayDate, getCurrentWeekId, getCurrentSignageDayId, resolveSendDispatch, CONFIG };`,
     sandbox
   );
 
@@ -535,6 +537,7 @@ test('web app manual send rejects skipped unapproved sent and claimed weeks', ()
   assert.equal(unapprovedPayload.ok, false);
   assert.match(unapprovedPayload.message || unapprovedPayload.error, /not approved/i);
   assert.equal(unapproved.deliveries.length, 0);
+  assert.equal(unapproved.adminEmails.length, 0, 'a manual send reports back to the dashboard instead of emailing admins');
 
   const sent = buildHarness({
     finalizeSuccess: true,
@@ -620,13 +623,60 @@ test('sunday draft cycle sends admin error email on backend failure', () => {
   assert.equal(harness.backendState.activityCalls[0].status, 'failed');
 });
 
-test('setupTriggers creates both sunday triggers and removes existing managed ones', () => {
-  const harness = buildHarness({ triggers: ['refreshDailySignage', 'sendSportsEmails', 'runSundayDraftCycle', 'otherHandler'] });
+test('setupTriggers creates the managed triggers and removes existing managed ones', () => {
+  const harness = buildHarness({ triggers: ['refreshDailySignage', 'sendSportsEmails', 'runSundayDraftCycle', 'sendApprovalReminder', 'otherHandler'] });
 
   harness.exports.setupTriggers();
 
   const handlers = harness.triggers.map((trigger) => trigger.getHandlerFunction()).sort();
-  assert.deepEqual(handlers, ['otherHandler', 'refreshDailySignage', 'runSundayDraftCycle', 'sendSportsEmails']);
+  assert.deepEqual(handlers, ['otherHandler', 'refreshDailySignage', 'runSundayDraftCycle', 'sendApprovalReminder', 'sendSportsEmails']);
+  const reminder = harness.triggers.find((trigger) => trigger.getHandlerFunction() === 'sendApprovalReminder');
+  const sender = harness.triggers.find((trigger) => trigger.getHandlerFunction() === 'sendSportsEmails');
+  assert.ok(reminder.hour < sender.hour, 'the reminder runs before the send window');
+});
+
+test('approval reminder emails admins when today\'s scheduled week is unapproved', () => {
+  const harness = buildHarness({ senderApproved: false, audienceEventCounts: { 'middle-school': 0, 'upper-school': 12 } });
+
+  harness.exports.sendApprovalReminder();
+
+  assert.equal(harness.adminEmails.length, 1);
+  assert.match(harness.adminEmails[0].subject, /Reminder: approve the weekly email for 2026-03-09/);
+  assert.match(harness.adminEmails[0].body, /\/emails\?week=2026-03-09/);
+  assert.equal(harness.deliveries.length, 0);
+});
+
+test('approval reminder stays quiet when approved, empty, postponed, or off-day', () => {
+  const approved = buildHarness({ audienceEventCounts: { 'middle-school': 3, 'upper-school': 3 } });
+  approved.exports.sendApprovalReminder();
+  assert.equal(approved.adminEmails.length, 0);
+
+  const empty = buildHarness({ senderApproved: false, audienceEventCounts: { 'middle-school': 0, 'upper-school': 0 } });
+  empty.exports.sendApprovalReminder();
+  assert.equal(empty.adminEmails.length, 0);
+
+  const postponed = buildHarness({ senderApproved: false, delivery: { mode: 'postpone', send_on: '2026-03-11', send_time: '16:00' } });
+  postponed.exports.sendApprovalReminder();
+  assert.equal(postponed.adminEmails.length, 0);
+
+  const friday = buildHarness({ senderApproved: false, todayIso: '2026-03-13', isoWeekday: 5 });
+  friday.exports.sendApprovalReminder();
+  assert.equal(friday.adminEmails.length, 0);
+});
+
+test('dispatcher tells admins when a scheduled week was skipped for lack of approval', () => {
+  const harness = buildHarness({ senderApproved: false, audienceEventCounts: { 'middle-school': 4, 'upper-school': 9 } });
+
+  harness.exports.sendSportsEmails();
+
+  assert.equal(harness.deliveries.length, 0);
+  assert.equal(harness.adminEmails.length, 1);
+  assert.match(harness.adminEmails[0].subject, /was not sent: not approved/);
+  assert.equal(harness.backendState.activityCalls[0].status, 'skipped');
+
+  const empty = buildHarness({ senderApproved: false, audienceEventCounts: { 'middle-school': 0, 'upper-school': 0 } });
+  empty.exports.sendSportsEmails();
+  assert.equal(empty.adminEmails.length, 0, 'a week with nothing to send needs no alert');
 });
 
 test('timezone helpers derive monday and day ids from configured timezone dates', () => {

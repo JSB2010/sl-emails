@@ -5,7 +5,9 @@
  * 0. Daily at midnight MT: refresh the public signage snapshot in the web app.
  * 1. Sunday 8:00 AM MT: create or confirm the weekly draft in the web app.
  * 2. Email the admin/ops list a review link to /emails?week=<YYYY-MM-DD>.
- * 3. Daily 4:00 PM MT: dispatch only the approved payloads scheduled for that day.
+ * 3. Daily 1:00 PM MT: remind the admin/ops list if today's scheduled week is still unapproved.
+ * 4. Daily 4:00 PM MT: dispatch only the approved payloads scheduled for that day, and tell the
+ *    admin/ops list when a scheduled week was skipped because nobody approved it.
  *
  * Required Script Properties:
  * - API_BASE_URL
@@ -27,7 +29,7 @@ const CONFIG = {
   TIMEZONE: 'America/Denver'
 };
 
-const MANAGED_TRIGGER_FUNCTIONS = ['refreshDailySignage', 'runSundayDraftCycle', 'sendSportsEmails'];
+const MANAGED_TRIGGER_FUNCTIONS = ['refreshDailySignage', 'runSundayDraftCycle', 'sendApprovalReminder', 'sendSportsEmails'];
 let EFFECTIVE_CONFIG_CACHE = null;
 
 function getScriptProperties() {
@@ -274,6 +276,9 @@ function dispatchSportsEmails(dispatch, config, options) {
       console.log(`⏭️ ${readiness.message}`);
       reportAutomationActivity(weekId, 'send', 'skipped', readiness.message, { delivery: payload.delivery || {}, approved: !!payload.approved });
       logEmailActivity('SKIP', readiness.message);
+      if (readiness.awaitingApproval && dispatch.requiredMode !== 'manual' && hasEventsToSend(payload)) {
+        sendApprovalNotice(weekId, 'missed', config);
+      }
       return { ok: false, status: 'skipped', week_id: weekId, message: readiness.message };
     }
 
@@ -553,7 +558,7 @@ function evaluatePayloadForDispatch(payload, dispatch) {
   }
 
   if (!payload || payload.approved !== true) {
-    return { shouldSend: false, message: `Week ${dispatch.weekId} is not approved for sending yet.` };
+    return { shouldSend: false, awaitingApproval: true, message: `Week ${dispatch.weekId} is not approved for sending yet.` };
   }
 
   return {
@@ -786,6 +791,65 @@ function sendAdminReviewNotification(weekId, ingestResult, config) {
   });
 }
 
+function sendApprovalReminder() {
+  const config = assertConfigured({ skipRecipients: true });
+  const dispatch = resolveSendDispatch(config);
+  if (!dispatch.shouldAttempt) {
+    return;
+  }
+
+  try {
+    const payload = fetchApprovedEmailPayloads(dispatch.weekId, config);
+    const readiness = evaluatePayloadForDispatch(payload, dispatch);
+    if (!readiness.awaitingApproval || !hasEventsToSend(payload)) {
+      return;
+    }
+    sendApprovalNotice(dispatch.weekId, 'reminder', config);
+  } catch (error) {
+    // The 4 PM dispatch reports real failures; a missed reminder should not page anyone.
+    console.error('❌ Error checking approval for reminder:', error);
+    logEmailActivity('ERROR', `Approval reminder check failed for ${dispatch.weekId}: ${error.message}`);
+  }
+}
+
+function hasEventsToSend(payload) {
+  const counts = payload && payload.audience_event_counts;
+  if (!counts || typeof counts !== 'object') {
+    return true; // Older backends omit counts; assume there is something to send.
+  }
+  return Object.keys(counts).some(audience => Number(counts[audience]) > 0);
+}
+
+function sendApprovalNotice(weekId, kind, config) {
+  const reviewUrl = getReviewUrl(weekId);
+  const isReminder = kind === 'reminder';
+  const subject = isReminder
+    ? `Reminder: approve the weekly email for ${weekId} before 4 PM`
+    : `Weekly email for ${weekId} was not sent: not approved`;
+  const statusLine = isReminder
+    ? `The weekly email for the week of ${weekId} is scheduled to go out today at 4 PM, but it has not been approved yet.`
+    : `The weekly email for the week of ${weekId} was scheduled for today, but it was not approved, so nothing was sent.`;
+  const actionLine = isReminder
+    ? 'Review and approve it here:'
+    : 'Approve it and use Send Now, or postpone it to a weekday:';
+
+  try {
+    MailApp.sendEmail({
+      to: config.ADMIN_NOTIFICATION_EMAILS.join(','),
+      subject,
+      body: `${statusLine}\n\n${actionLine}\n${reviewUrl}\n`,
+      htmlBody: `<p>${statusLine}</p><p>${actionLine} <a href="${reviewUrl}">Open weekly review</a></p>`,
+      name: config.EMAIL_FROM_NAME,
+      replyTo: config.REPLY_TO_EMAIL,
+      charset: 'UTF-8'
+    });
+    reportAutomationActivity(weekId, isReminder ? 'approval_reminder' : 'missed_send_notice', 'success', subject, { recipients: config.ADMIN_NOTIFICATION_EMAILS });
+  } catch (error) {
+    console.error('❌ Error sending approval notice:', error);
+    logEmailActivity('ERROR', `Approval ${kind} notice failed for ${weekId}: ${error.message}`);
+  }
+}
+
 function sendErrorNotification(errorMessage, config) {
   try {
     MailApp.sendEmail({
@@ -826,13 +890,19 @@ function setupTriggers() {
     .atHour(8)
     .create();
 
+  ScriptApp.newTrigger('sendApprovalReminder')
+    .timeBased()
+    .everyDays(1)
+    .atHour(13)
+    .create();
+
   ScriptApp.newTrigger('sendSportsEmails')
     .timeBased()
     .everyDays(1)
     .atHour(16)
     .create();
 
-  console.log('✅ Triggers set up successfully. Signage refresh runs daily at midnight, draft review email runs Sunday at 8:00 AM, and send dispatch runs daily at 4:00 PM.');
+  console.log('✅ Triggers set up successfully. Signage refresh runs daily at midnight, draft review email runs Sunday at 8:00 AM, the approval reminder runs daily at 1:00 PM, and send dispatch runs daily at 4:00 PM.');
 }
 
 function removeTriggers() {

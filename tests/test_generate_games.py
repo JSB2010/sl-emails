@@ -145,7 +145,7 @@ class AthleticsLoadMoreTests(unittest.TestCase):
           {_game_row('Girls Soccer - Varsity', 'Denver South', 'Mar 17 2026', advantage='Away')}
         </table>
         """
-        mock_get.side_effect = [forbidden, _response(calendar_html), _response(next_page_html)]
+        mock_get.side_effect = [forbidden, forbidden, _response(calendar_html), _response(next_page_html)]
 
         games = generate_games.scrape_athletics_schedule("2026-03-17", "2026-03-17")
 
@@ -154,6 +154,7 @@ class AthleticsLoadMoreTests(unittest.TestCase):
             [call.args[0] for call in mock_get.call_args_list],
             [
                 generate_games.ATHLETICS_SCHEDULE_URL,
+                "https://www.kentdenver.org/fs/elements/39786",
                 generate_games.ATHLETICS_CALENDAR_URL,
                 "https://www.kentdenver.org/fs/elements/52634",
             ],
@@ -167,11 +168,33 @@ class AthleticsLoadMoreTests(unittest.TestCase):
     def test_missing_fallback_athletics_table_is_a_source_failure(self, mock_get):
         mock_get.side_effect = [
             generate_games.requests.HTTPError("403 Forbidden"),
+            generate_games.requests.HTTPError("403 Forbidden"),
             _response("<html><table><tr><td>Other school events</td></tr></table></html>"),
         ]
 
-        with self.assertRaisesRegex(RuntimeError, "403 Forbidden.*school calendar fallback failed.*No athletics table"):
+        with self.assertRaisesRegex(RuntimeError, "403 Forbidden.*School calendar fallback failed.*No athletics table"):
             generate_games.scrape_athletics_schedule("2026-03-17", "2026-03-17")
+
+    @patch("sl_emails.ingest.generate_games.requests.get")
+    def test_blocked_schedule_reads_the_public_widget_from_its_first_row(self, mock_get):
+        widget_html = f"""
+        <table>
+          {_game_row('Baseball - Varsity', 'Colorado Academy', 'Mar 17 2026')}
+          {_game_row('Baseball - Varsity', 'Other School', 'Mar 18 2026')}
+          <tr><td><button class="fsLoadMoreButton" data-start-row="26">Load More</button></td></tr>
+        </table>
+        """
+        mock_get.side_effect = [generate_games.requests.HTTPError("403 Forbidden"), _response(widget_html)]
+
+        games = generate_games.scrape_athletics_schedule("2026-03-17", "2026-03-17")
+
+        self.assertEqual([game.opponent for game in games], ["Colorado Academy"])
+        self.assertEqual(mock_get.call_count, 2)
+        self.assertEqual(mock_get.call_args.args[0], "https://www.kentdenver.org/fs/elements/39786")
+        self.assertEqual(
+            mock_get.call_args.kwargs["params"],
+            {"is_load_more": "true", "page_id": "1626", "parent_id": "39786", "start_row": "1"},
+        )
 
     def test_helper_renderers_configs_and_parsers_cover_fallbacks(self):
         icon_img = generate_games.build_icon_html("calendar-days", "Calendar Icon", size=18, icon_base_url="https://example.test")

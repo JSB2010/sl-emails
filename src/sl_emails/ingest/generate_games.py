@@ -57,6 +57,7 @@ from .firestore_drafts import build_week_draft_document, upsert_week_draft
 ATHLETICS_SCHEDULE_URL = "https://www.kentdenver.org/athletics-wellness/schedules-and-scores"
 ATHLETICS_CALENDAR_URL = "https://www.kentdenver.org/about-kent-denver/school-calendar"
 ATHLETICS_LOAD_MORE_URL = "https://www.kentdenver.org/fs/elements/{element_id}"
+ATHLETICS_SCHEDULE_WIDGET = {"page_id": "1626", "element_id": "39786", "start_row": "1"}
 ATHLETICS_TABLE_SELECTOR = ".fsAthleticsEvent table.fsEventTable"
 ATHLETICS_USER_AGENT = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -491,6 +492,7 @@ def scrape_athletics_schedule_with_load_more(
     seed_games: Optional[List[Game]] = None,
     seed_latest_date: Optional[date] = None,
     page_url: str = ATHLETICS_SCHEDULE_URL,
+    widget_context: Optional[Dict[str, str]] = None,
 ) -> List[Game]:
     """Read an athletics table and use Finalsite's load-more endpoint when needed."""
     headers = build_kent_denver_headers()
@@ -499,28 +501,30 @@ def scrape_athletics_schedule_with_load_more(
     stage = f"opening {page_url}"
 
     try:
-        if initial_soup is None or initial_page_html is None:
-            response = requests.get(page_url, headers=headers, timeout=30)
-            response.raise_for_status()
-            initial_page_html = response.text
-            initial_soup = BeautifulSoup(response.content, 'html.parser')
-            if page_url == ATHLETICS_CALENDAR_URL and not initial_soup.select_one(ATHLETICS_TABLE_SELECTOR):
-                raise AthleticsScheduleFetchError(f"No athletics table found on {page_url}")
-            initial_games, latest_date = parse_games_from_soup(initial_soup, start_date, end_date)
-            collected_games = extend_unique_games(collected_games, initial_games)
-
         end_dt = date.fromisoformat(end_date)
-        # The next page can contain more games on the last date shown.
-        if latest_date and latest_date > end_dt:
-            return collected_games
+        context = widget_context
+        if context is None:
+            if initial_soup is None or initial_page_html is None:
+                response = requests.get(page_url, headers=headers, timeout=30)
+                response.raise_for_status()
+                initial_page_html = response.text
+                initial_soup = BeautifulSoup(response.content, 'html.parser')
+                if page_url == ATHLETICS_CALENDAR_URL and not initial_soup.select_one(ATHLETICS_TABLE_SELECTOR):
+                    raise AthleticsScheduleFetchError(f"No athletics table found on {page_url}")
+                initial_games, latest_date = parse_games_from_soup(initial_soup, start_date, end_date)
+                collected_games = extend_unique_games(collected_games, initial_games)
 
-        context = extract_load_more_context(initial_soup, initial_page_html)
-        if not context:
-            return collected_games
+            # The next page can contain more games on the last date shown.
+            if latest_date and latest_date > end_dt:
+                return collected_games
+
+            context = extract_load_more_context(initial_soup, initial_page_html)
+            if not context:
+                return collected_games
 
         next_start_row = context['start_row']
         requested_rows = set()
-        stage = f"loading additional rows from {page_url}"
+        stage = f"loading athletics rows from the Finalsite widget for {page_url}"
 
         while next_start_row:
             if next_start_row in requested_rows or len(requested_rows) >= 50:
@@ -566,17 +570,21 @@ def scrape_athletics_schedule_with_selenium(start_date: str, end_date: str) -> L
 
 
 def scrape_athletics_schedule(start_date: str, end_date: str) -> List[Game]:
-    """Use the official school calendar if the dedicated athletics schedule fails."""
-    try:
-        return scrape_athletics_schedule_with_load_more(start_date, end_date)
-    except AthleticsScheduleFetchError as primary_error:
-        print(f"{primary_error}; trying the school calendar")
+    """Try the public schedule and calendar views of the same athletics events."""
+    attempts = (
+        ("Athletics schedule", {}),
+        ("Athletics widget", {"widget_context": ATHLETICS_SCHEDULE_WIDGET}),
+        ("School calendar fallback", {"page_url": ATHLETICS_CALENDAR_URL}),
+    )
+    failures = []
+    for source, options in attempts:
         try:
-            return scrape_athletics_schedule_with_load_more(
-                start_date, end_date, page_url=ATHLETICS_CALENDAR_URL
-            )
-        except AthleticsScheduleFetchError as calendar_error:
-            raise AthleticsScheduleFetchError(f"{primary_error}; school calendar fallback failed: {calendar_error}") from calendar_error
+            return scrape_athletics_schedule_with_load_more(start_date, end_date, **options)
+        except AthleticsScheduleFetchError as error:
+            message = f"{source} failed: {error}"
+            print(message)
+            failures.append(message)
+    raise AthleticsScheduleFetchError("; ".join(failures))
 
 def extract_sport_from_team(team_name: str) -> str:
     """Extract sport name from team name"""

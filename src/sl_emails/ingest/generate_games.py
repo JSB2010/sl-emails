@@ -31,7 +31,7 @@ import copy
 import html
 import requests
 from bs4 import BeautifulSoup
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import re
 from typing import List, Dict, Optional, Union
 import sys
@@ -55,7 +55,9 @@ from sl_emails.domain.weekly import ARTS_NOTICE_PATTERN
 from .firestore_drafts import build_week_draft_document, upsert_week_draft
 
 ATHLETICS_SCHEDULE_URL = "https://www.kentdenver.org/athletics-wellness/schedules-and-scores"
+ATHLETICS_CALENDAR_URL = "https://www.kentdenver.org/about-kent-denver/school-calendar"
 ATHLETICS_LOAD_MORE_URL = "https://www.kentdenver.org/fs/elements/{element_id}"
+ATHLETICS_TABLE_SELECTOR = ".fsAthleticsEvent table.fsEventTable"
 ATHLETICS_USER_AGENT = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
@@ -360,7 +362,7 @@ def attach_athletics_source_fields(game: Game, row, *, end_date) -> Game:
     return game
 
 
-def parse_games_from_soup(soup: BeautifulSoup, start_date: str, end_date: str) -> tuple[List[Game], Optional[datetime]]:
+def parse_games_from_soup(soup: BeautifulSoup, start_date: str, end_date: str) -> tuple[List[Game], Optional[date]]:
     """
     Parse games from BeautifulSoup object
     Returns: (list of games, latest game date found)
@@ -369,7 +371,7 @@ def parse_games_from_soup(soup: BeautifulSoup, start_date: str, end_date: str) -
     latest_date = None
 
     # Find the games table
-    games_table = soup.find('table')
+    games_table = soup.select_one(ATHLETICS_TABLE_SELECTOR) or soup.find('table')
     if not games_table:
         print("Warning: Could not find games table on the website")
         return [], None
@@ -456,7 +458,7 @@ def extend_unique_games(existing_games: List[Game], new_games: List[Game]) -> Li
 
 def extract_load_more_context(soup: BeautifulSoup, page_html: str) -> Optional[Dict[str, str]]:
     """Extract the Finalsite load-more coordinates from the athletics table."""
-    games_table = soup.find('table')
+    games_table = soup.select_one(ATHLETICS_TABLE_SELECTOR) or soup.find('table')
     athletics_element = games_table.find_parent('div', class_='fsAthleticsEvent') if games_table else None
     load_more_button = athletics_element.find('button', class_='fsLoadMoreButton') if athletics_element else None
     page_id_match = ATHLETICS_PAGE_ID_PATTERN.search(page_html)
@@ -476,6 +478,10 @@ def extract_load_more_context(soup: BeautifulSoup, page_html: str) -> Optional[D
     }
 
 
+class AthleticsScheduleFetchError(RuntimeError):
+    pass
+
+
 def scrape_athletics_schedule_with_load_more(
     start_date: str,
     end_date: str,
@@ -483,36 +489,43 @@ def scrape_athletics_schedule_with_load_more(
     initial_soup: Optional[BeautifulSoup] = None,
     initial_page_html: Optional[str] = None,
     seed_games: Optional[List[Game]] = None,
-    seed_latest_date: Optional[datetime] = None,
+    seed_latest_date: Optional[date] = None,
+    page_url: str = ATHLETICS_SCHEDULE_URL,
 ) -> List[Game]:
-    """
-    Fetch additional athletics rows through Finalsite's load-more endpoint.
-    """
-    print("🔄 Stage 2: Fetching additional athletics rows via Finalsite load-more endpoint...")
-
+    """Read an athletics table and use Finalsite's load-more endpoint when needed."""
     headers = build_kent_denver_headers()
     collected_games = list(seed_games or [])
     latest_date = seed_latest_date
+    stage = f"opening {page_url}"
 
     try:
         if initial_soup is None or initial_page_html is None:
-            response = requests.get(ATHLETICS_SCHEDULE_URL, headers=headers, timeout=30)
+            response = requests.get(page_url, headers=headers, timeout=30)
             response.raise_for_status()
             initial_page_html = response.text
             initial_soup = BeautifulSoup(response.content, 'html.parser')
+            if page_url == ATHLETICS_CALENDAR_URL and not initial_soup.select_one(ATHLETICS_TABLE_SELECTOR):
+                raise AthleticsScheduleFetchError(f"No athletics table found on {page_url}")
             initial_games, latest_date = parse_games_from_soup(initial_soup, start_date, end_date)
             collected_games = extend_unique_games(collected_games, initial_games)
 
-        context = extract_load_more_context(initial_soup, initial_page_html)
-        if not context:
-            print("⚠️  Stage 2 skipped: no load-more metadata found on the athletics page")
+        end_dt = date.fromisoformat(end_date)
+        # The next page can contain more games on the last date shown.
+        if latest_date and latest_date > end_dt:
             return collected_games
 
-        end_dt = datetime.strptime(end_date, '%Y-%m-%d').date()
-        next_start_row = context['start_row']
-        requests_made = 0
+        context = extract_load_more_context(initial_soup, initial_page_html)
+        if not context:
+            return collected_games
 
-        while next_start_row and requests_made < 50:
+        next_start_row = context['start_row']
+        requested_rows = set()
+        stage = f"loading additional rows from {page_url}"
+
+        while next_start_row:
+            if next_start_row in requested_rows or len(requested_rows) >= 50:
+                raise AthleticsScheduleFetchError(f"Athletics pagination did not finish for {page_url}")
+            requested_rows.add(next_start_row)
             response = requests.get(
                 ATHLETICS_LOAD_MORE_URL.format(element_id=context['element_id']),
                 headers=headers,
@@ -527,28 +540,24 @@ def scrape_athletics_schedule_with_load_more(
             response.raise_for_status()
 
             fragment_soup = BeautifulSoup(response.content, 'html.parser')
+            if not fragment_soup.find('table'):
+                raise AthleticsScheduleFetchError(f"No athletics table found while {stage}")
             page_games, page_latest_date = parse_games_from_soup(fragment_soup, start_date, end_date)
             collected_games = extend_unique_games(collected_games, page_games)
 
             if page_latest_date and (latest_date is None or page_latest_date > latest_date):
                 latest_date = page_latest_date
 
-            requests_made += 1
-            if latest_date and latest_date >= end_dt:
-                print(f"✅ Stage 2 fetched events through {latest_date}, covering the requested range")
+            if latest_date and latest_date > end_dt:
                 break
 
             next_button = fragment_soup.find('button', class_='fsLoadMoreButton')
             next_start_row = next_button.get('data-start-row') if next_button else None
-            if next_start_row:
-                print(f"   Retrieved additional athletics rows (request {requests_made}); continuing...")
-            else:
-                print(f"✅ Stage 2 exhausted the athletics load-more feed after {requests_made} request(s)")
 
         return collected_games
 
     except requests.RequestException as e:
-        raise RuntimeError(f"Athletics schedule fetch failed while loading additional rows: {e}") from e
+        raise AthleticsScheduleFetchError(f"Athletics schedule fetch failed while {stage}: {e}") from e
 
 
 def scrape_athletics_schedule_with_selenium(start_date: str, end_date: str) -> List[Game]:
@@ -557,51 +566,17 @@ def scrape_athletics_schedule_with_selenium(start_date: str, end_date: str) -> L
 
 
 def scrape_athletics_schedule(start_date: str, end_date: str) -> List[Game]:
-    """
-    Two-stage scraping: Try BeautifulSoup first, then use Finalsite's load-more endpoint.
-
-    Stage 1: Quick scrape with BeautifulSoup (fast)
-    Stage 2: Use the non-browser load-more endpoint if we need more events (thorough)
-    """
-    url = ATHLETICS_SCHEDULE_URL
-
-    # STAGE 1: Try BeautifulSoup first (fast method)
-    print("📥 Stage 1: Quick fetch with BeautifulSoup...")
+    """Use the official school calendar if the dedicated athletics schedule fails."""
     try:
-        headers = build_kent_denver_headers()
-        response = requests.get(url, headers=headers, timeout=30)
-        response.raise_for_status()
-
-        soup = BeautifulSoup(response.content, 'html.parser')
-        games, latest_date = parse_games_from_soup(soup, start_date, end_date)
-
-        end_dt = datetime.strptime(end_date, '%Y-%m-%d').date()
-
-        # Check if we need Stage 2
-        if games and latest_date and latest_date >= end_dt:
-            print(f"✅ Stage 1 successful! Found {len(games)} games covering the date range")
-            return games
-        else:
-            if not games:
-                print(f"⚠️  Stage 1: No games found in date range")
-            else:
-                print(f"⚠️  Stage 1: Latest event is {latest_date}, but need events until {end_dt}")
-            print("🔄 Moving to Stage 2: Finalsite load-more endpoint...")
+        return scrape_athletics_schedule_with_load_more(start_date, end_date)
+    except AthleticsScheduleFetchError as primary_error:
+        print(f"{primary_error}; trying the school calendar")
+        try:
             return scrape_athletics_schedule_with_load_more(
-                start_date,
-                end_date,
-                initial_soup=soup,
-                initial_page_html=response.text,
-                seed_games=games,
-                seed_latest_date=latest_date,
+                start_date, end_date, page_url=ATHLETICS_CALENDAR_URL
             )
-
-    except requests.RequestException as e:
-        print(f"⚠️  Stage 1 failed: {e}")
-        print("🔄 Moving to Stage 2: Finalsite load-more endpoint...")
-
-    # STAGE 2: Use Finalsite's load-more endpoint
-    return scrape_athletics_schedule_with_load_more(start_date, end_date)
+        except AthleticsScheduleFetchError as calendar_error:
+            raise AthleticsScheduleFetchError(f"{primary_error}; school calendar fallback failed: {calendar_error}") from calendar_error
 
 def extract_sport_from_team(team_name: str) -> str:
     """Extract sport name from team name"""

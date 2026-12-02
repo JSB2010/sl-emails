@@ -29,6 +29,8 @@ Automation flow:
 4. At 1:00 PM MT, if that day's scheduled week has events but is not approved, admins get a reminder.
 5. Apps Script attempts scheduled sends every day at 4:00 PM MT. If a scheduled week was skipped because it was not approved, admins get an email saying so.
 
+Signage reads the school’s public team iCal feeds. When Kent Denver adds or removes teams, update `TEAM_IDS` in `src/sl_emails/ingest/athletics_ical.py` from the Athletics RSS Feeds control on the school’s Schedules & Scores page. A failed team feed stops the refresh and preserves the existing snapshot.
+
 ## GitHub Deploy Inputs
 
 The production workflow is `.github/workflows/deploy-main.yml`.

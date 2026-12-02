@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sl_emails.ingest.generate_games import fetch_arts_events, is_varsity_game, scrape_athletics_schedule
+from sl_emails.ingest.athletics_ical import fetch_athletics_calendars
+from sl_emails.ingest.generate_games import fetch_arts_events, is_varsity_game
 from sl_emails.services.event_shapes import PosterEvent, SourceFetchStatus, WeekEventsFetchResult, fetch_week_events
 
 from ..domain.dates import iso_to_date, utc_now_iso
@@ -65,7 +66,7 @@ def fetch_signage_events(day_id: str) -> WeekEventsFetchResult:
     return fetch_week_events(
         target_day,
         target_day,
-        scrape_athletics_schedule=scrape_athletics_schedule,
+        scrape_athletics_schedule=fetch_athletics_calendars,
         fetch_arts_events=fetch_arts_events,
         is_varsity_game=is_varsity_game,
     )

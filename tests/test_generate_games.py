@@ -175,6 +175,25 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "403 Forbidden.*School calendar fallback failed.*No athletics table"):
             generate_games.scrape_athletics_schedule("2026-03-17", "2026-03-17")
 
+    def test_cloudflare_failure_logs_ray_id_without_response_body(self):
+        response = generate_games.requests.Response()
+        response.status_code = 403
+        response.reason = "Forbidden"
+        response.url = generate_games.ATHLETICS_SCHEDULE_URL
+        response.headers.update({"CF-Ray": "example-ray-DEN", "CF-Mitigated": "challenge"})
+
+        with (
+            patch.object(generate_games.requests, "get", return_value=response),
+            patch("builtins.print") as log,
+            self.assertRaisesRegex(RuntimeError, "403 Client Error: Forbidden"),
+        ):
+            generate_games.scrape_athletics_schedule_with_load_more("2026-03-17", "2026-03-17")
+
+        log.assert_called_once_with(
+            "Athletics Cloudflare response: HTTP 403 cf-ray='example-ray-DEN' "
+            f"cf-mitigated='challenge' url={generate_games.ATHLETICS_SCHEDULE_URL!r}"
+        )
+
     @patch("sl_emails.ingest.generate_games.requests.get")
     def test_blocked_schedule_reads_the_public_widget_from_its_first_row(self, mock_get):
         widget_html = f"""

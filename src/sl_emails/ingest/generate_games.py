@@ -561,6 +561,13 @@ def scrape_athletics_schedule_with_load_more(
         return collected_games
 
     except requests.RequestException as e:
+        upstream = e.response
+        if upstream is not None and (ray_id := upstream.headers.get('cf-ray')):
+            mitigation = upstream.headers.get('cf-mitigated', '')
+            print(
+                f"Athletics Cloudflare response: HTTP {upstream.status_code} "
+                f"cf-ray={ray_id!r} cf-mitigated={mitigation!r} url={upstream.url!r}"
+            )
         raise AthleticsScheduleFetchError(f"Athletics schedule fetch failed while {stage}: {e}") from e
 
 

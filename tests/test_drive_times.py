@@ -142,6 +142,17 @@ def test_refresh_and_public_signage_keep_a_valid_time_during_outage(client, geoa
     assert "minutes away" not in html
 
 
+def test_signage_refresh_clears_a_time_when_an_unchanged_venue_becomes_ambiguous(client, geoapify, monkeypatch):
+    monkeypatch.setattr(signage_ingest, "fetch_signage_events", lambda _: [game(NAME)])
+    path = f"/api/signage/automation/days/{DAY}/refresh"
+    assert client.post(path, headers=AUTH).status_code == 200
+    assert "15 minutes away" in client.get(f"/signage?date={DAY}").get_data(as_text=True)
+
+    geoapify.geocodes[NAME].append(place(lat=40.2))
+    assert client.post(path, headers=AUTH).status_code == 200
+    assert "minutes away" not in client.get(f"/signage?date={DAY}").get_data(as_text=True)
+
+
 def test_weekly_refresh_recalculates_for_a_staff_venue_correction(client, geoapify, monkeypatch):
     monkeypatch.setattr(weekly_ingest, "fetch_week_events", lambda *_, **__: [game(NAME)])
     assert client.post(f"/api/emails/automation/weeks/{WEEK}/scheduled-ingest", headers=AUTH).status_code == 200
@@ -161,7 +172,9 @@ def test_weekly_refresh_recalculates_for_a_staff_venue_correction(client, geoapi
 def test_venue_lookup_skips_uncertain_and_ambiguous_matches(geoapify):
     geoapify.geocodes[NAME].append(place(lat=40.2))
     geoapify.geocodes["Unknown Field"] = [place(result_type="city", name="Unknown Field")]
-    assert drive_times.fetch_drive_times([NAME, "Unknown Field", "TBA"]) == {}
+    assert drive_times.fetch_drive_times([NAME, "Unknown Field", "TBA"]) == {
+        NAME.casefold(): None, "unknown field": None,
+    }
     assert len(geoapify.calls) == 2
     assert all(url.endswith("/geocode/autocomplete") for url, _ in geoapify.calls)
 

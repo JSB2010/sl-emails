@@ -132,32 +132,31 @@ class _Geoapify:
         return max(1, math.floor(seconds / 60 + 0.5))
 
 
-def fetch_drive_times(locations: Iterable[str]) -> dict[str, int]:
-    """Return one estimate per distinct venue, with partial results if Geoapify fails."""
+def fetch_drive_times(locations: Iterable[str]) -> dict[str, int | None]:
+    """Return a time or confirmed no match per venue. Omit lookups that fail."""
     api_key = os.getenv("GEOAPIFY_API_KEY", "").strip()
     venues = {venue.casefold(): venue for location in locations if (venue := venue_name(location))}
     if not api_key or not venues:
         return {}
 
-    estimates: dict[str, int] = {}
+    estimates: dict[str, int | None] = {}
     with requests.Session() as session:
         geoapify = _Geoapify(session, api_key)
         try:
             for key, venue in venues.items():
-                if (minutes := geoapify.minutes_to(VENUE_ADDRESSES.get(key, venue))) is not None:
-                    estimates[key] = minutes
+                estimates[key] = geoapify.minutes_to(VENUE_ADDRESSES.get(key, venue))
         except GeoapifyError as error:
             LOGGER.warning("Away-game drive-time refresh incomplete: %s", error)
     return estimates
 
 
 def refresh_drive_time_metadata(
-    metadata: dict[str, Any], location: str, estimates: dict[str, int]
+    metadata: dict[str, Any], location: str, estimates: dict[str, int | None]
 ) -> dict[str, Any]:
     updated = dict(metadata)
     venue = venue_name(location).casefold()
-    if venue in estimates:
-        updated["drive_time"] = {"venue": venue, "minutes": estimates[venue]}
-    elif saved_drive_minutes(metadata, location) is None:
+    if (minutes := estimates.get(venue)) is not None:
+        updated["drive_time"] = {"venue": venue, "minutes": minutes}
+    elif venue in estimates or saved_drive_minutes(metadata, location) is None:
         updated.pop("drive_time", None)
     return updated

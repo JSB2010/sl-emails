@@ -9,6 +9,7 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from flask import Response, current_app, jsonify, redirect, request, session, url_for
+from google.api_core.exceptions import GoogleAPICallError, RetryError
 
 from sl_emails.config import EMAILS_AUTOMATION_KEY_ENV, SIGNAGE_REFRESH_SECONDS
 from sl_emails.config import EMAILS_BOOTSTRAP_ALLOWED_EMAILS_ENV
@@ -120,6 +121,18 @@ def _signage_no_store_response(body: str, *, status: int, mimetype: str) -> Resp
     return response
 
 
+def _signage_retry_response(status: int) -> Response:
+    return _signage_no_store_response(
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<title>Waiting for today's events</title>"
+        f'<meta http-equiv="refresh" content="{SIGNAGE_REFRESH_SECONDS}">'
+        "</head><body><main><h1>Waiting for today's events</h1>"
+        "<p>This screen will refresh automatically.</p></main></body></html>",
+        status=status,
+        mimetype="text/html",
+    )
+
+
 def _signage_now(now: datetime | None = None) -> datetime:
     timezone = ZoneInfo(SIGNAGE_TIMEZONE)
     return now.astimezone(timezone) if now is not None else datetime.now(timezone)
@@ -166,21 +179,27 @@ def serve_signage() -> Response:
         return _signage_no_store_response("Invalid signage preview date. Use YYYY-MM-DD.", status=400, mimetype="text/plain")
     try:
         day = get_signage_store().get_day(day_id)
-    except RuntimeError as exc:
-        return _signage_no_store_response(str(exc), status=503, mimetype="text/plain")
+    except (RuntimeError, GoogleAPICallError, RetryError) as exc:
+        if preview_day_id is not None:
+            return _signage_no_store_response(str(exc), status=503, mimetype="text/plain")
+        current_app.logger.exception("Could not read the signage snapshot")
+        return _signage_retry_response(503)
     fallback_served = False
     if day is None:
         fallback_day_id = None if preview_day_id is not None else _signage_rollover_fallback_day_id(day_id)
         if fallback_day_id is not None:
             try:
                 day = get_signage_store().get_day(fallback_day_id)
-            except RuntimeError as exc:
-                return _signage_no_store_response(str(exc), status=503, mimetype="text/plain")
+            except (RuntimeError, GoogleAPICallError, RetryError):
+                current_app.logger.exception("Could not read the previous signage snapshot")
+                return _signage_retry_response(503)
             if day is not None:
                 day_id = fallback_day_id
                 fallback_served = True
         if day is None:
-            return _signage_no_store_response("Signage snapshot not found.", status=404, mimetype="text/plain")
+            if preview_day_id is not None:
+                return _signage_no_store_response("Signage snapshot not found.", status=404, mimetype="text/plain")
+            return _signage_retry_response(404)
     response = Response(generate_signage_html(day.poster_events(), day_id, auto_refresh=preview_day_id is None), mimetype="text/html")
     response.headers["Cache-Control"] = _signage_cache_control(preview_day_id, fallback_served=fallback_served)
     return response

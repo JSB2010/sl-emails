@@ -1,0 +1,21 @@
+name: Check Sports Automation
+
+on:
+  schedule:
+    - cron: '37 1 * * *'
+      timezone: 'America/Denver'
+    - cron: '37 9 * * 0'
+      timezone: 'America/Denver'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HOSTING_URL: ${{ vars.FIREBASE_HOSTING_URL || 'https://student-leadership-media.web.app' }}
+    steps:
+      - run: curl --fail-with-body --silent --show-error --max-time 20 "${HOSTING_URL%/}/healthz/automation"

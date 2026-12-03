@@ -10,22 +10,19 @@ from sl_emails.signage.generate_signage import (
     _coerce_display_date,
     audience_label,
     categorize_events,
-    event_badge_style,
-    event_card_html,
     event_detail,
-    event_display_config,
+    event_marker,
+    event_row_html,
     event_summary,
     event_title,
+    event_totals_html,
     fetch_events_for_date,
     generate_signage_html,
     get_date_range,
-    hex_to_rgba,
     layout_plan,
     main,
-    normalized_hex,
     source_counts,
     source_label,
-    summary_pills_html,
 )
 
 
@@ -33,10 +30,9 @@ class GenerateSignageHtmlTests(unittest.TestCase):
     def test_generate_signage_html_renders_empty_state(self):
         html = generate_signage_html([], "2026-03-23")
 
-        self.assertIn("Kent Denver Digital Signage", html)
+        self.assertIn("Kent Denver School", html)
         self.assertIn("No Events Today", html)
-        self.assertIn("The daily board is clear for now.", html)
-        self.assertNotIn("Designed like the new email system", html)
+        self.assertIn("<dt>Total Events</dt><dd>0</dd>", html)
 
     def test_generate_signage_html_uses_spotlight_layout_and_escapes_copy(self):
         events = [
@@ -77,14 +73,14 @@ class GenerateSignageHtmlTests(unittest.TestCase):
         html = generate_signage_html(events, "2026-03-23")
 
         self.assertIn('class="board-layout"', html)
-        self.assertIn('--row-columns: 2;', html)
+        self.assertEqual(html.count('class="board-column"'), 1)
+        self.assertEqual(html.count('class="event-row"'), 2)
         self.assertIn('data-density="spotlight"', html)
         self.assertIn("Varsity Soccer &lt;Elite&gt;", html)
         self.assertIn("Front Range &amp; Co", html)
         self.assertIn("Main Field &lt;West&gt;", html)
-        self.assertNotIn("Designed like the new email system", html)
 
-    def test_generate_signage_html_uses_two_three_column_rows_for_six_events(self):
+    def test_generate_signage_html_balances_six_events_in_two_columns(self):
         events = [
             PosterEvent(
                 title=f"Event {index}",
@@ -108,11 +104,11 @@ class GenerateSignageHtmlTests(unittest.TestCase):
 
         html = generate_signage_html(events, "2026-03-23")
 
-        self.assertEqual(html.count('class="board-row"'), 2)
-        self.assertEqual(html.count("--row-columns: 3;"), 2)
+        self.assertEqual(html.count('class="board-column"'), 2)
+        self.assertEqual(html.count('class="event-row"'), 6)
         self.assertIn('data-density="compact"', html)
 
-    def test_generate_signage_html_uses_four_three_split_for_seven_events(self):
+    def test_generate_signage_html_uses_a_four_three_column_split_for_seven_events(self):
         events = [
             PosterEvent(
                 title=f"Event {index}",
@@ -136,10 +132,9 @@ class GenerateSignageHtmlTests(unittest.TestCase):
 
         html = generate_signage_html(events, "2026-03-23")
 
-        self.assertEqual(html.count('class="board-row"'), 2)
-        self.assertIn("--row-columns: 4;", html)
-        self.assertIn("--row-columns: 3;", html)
-        self.assertIn('data-density="dense"', html)
+        columns = html.split('class="board-column"')[1:]
+        self.assertEqual([column.count('class="event-row"') for column in columns], [4, 3])
+        self.assertIn('data-density="compact"', html)
 
     def test_helper_functions_cover_event_labels_counts_and_colors(self):
         athletics = PosterEvent(
@@ -193,9 +188,6 @@ class GenerateSignageHtmlTests(unittest.TestCase):
         self.assertEqual([event.title for event in featured], ["Varsity Soccer", "Spring Play"])
         self.assertEqual([event.title for event in regular], ["Community Lunch"])
         self.assertEqual(source_counts([athletics, arts, custom]), {"athletics": 1, "arts": 1, "custom": 1, "total": 3})
-        self.assertEqual(normalized_hex("#a11919"), "#A11919")
-        self.assertEqual(normalized_hex("bad-color"), "#041E42")
-        self.assertEqual(hex_to_rgba("#A11919", 0.2), "rgba(161, 25, 25, 0.200)")
         self.assertEqual(audience_label(["middle-school", "upper-school"]), "All School")
         self.assertEqual(audience_label(["middle-school"]), "Middle School")
         self.assertEqual(source_label(athletics), "Athletics")
@@ -207,15 +199,18 @@ class GenerateSignageHtmlTests(unittest.TestCase):
         self.assertEqual(event_summary(custom), "Community")
         self.assertEqual(event_detail(athletics), "Main Field")
         self.assertEqual(event_detail(custom), "On Campus")
-        self.assertIn("School Events", summary_pills_html([athletics, arts, custom]))
-        self.assertEqual(event_display_config(athletics)["icon"], "soccer")
-        self.assertEqual(event_badge_style(athletics)["text"], "Away")
-        self.assertEqual(event_badge_style(arts)["text"], "Event")
+        self.assertIn("School Events", event_totals_html([athletics, arts, custom]))
+        self.assertEqual(event_marker(athletics), "#13cf97")
+        self.assertEqual(event_marker(arts), "#0c3a6b")
+        self.assertEqual(event_marker(custom), "#8a9bb5")
+        self.assertIn(">Away</span>", event_row_html(athletics))
+        custom.accent = "#da6433"
+        self.assertEqual(event_marker(custom), "#da6433")
 
-    def test_layout_card_and_date_helpers_cover_dense_and_default_paths(self):
-        self.assertEqual(layout_plan(3), {"rows": [3], "density": "cozy"})
-        self.assertEqual(layout_plan(10), {"rows": [5, 5], "density": "dense"})
-        self.assertEqual(layout_plan(11), {"rows": [5, 5, 1], "density": "dense"})
+    def test_layout_row_and_date_helpers_cover_dense_and_default_paths(self):
+        self.assertEqual(layout_plan(3), ([3], "cozy"))
+        self.assertEqual(layout_plan(11), ([4, 4, 3], "dense"))
+        self.assertEqual(layout_plan(16), ([6, 5, 5], "dense"))
 
         event = PosterEvent(
             title="Advisory",
@@ -231,11 +226,11 @@ class GenerateSignageHtmlTests(unittest.TestCase):
             audiences=["middle-school"],
             metadata={},
         )
-        card = event_card_html(event, density="mystery")
-        self.assertIn("Middle School", card)
-        self.assertIn("Start", card)
-        self.assertIn("TBA", card)
-        self.assertIn("--accent: #6B7280;", card)
+        row = event_row_html(event)
+        self.assertIn("Middle School", row)
+        self.assertIn("TBA", row)
+        event.accent = "invalid; background: red"
+        self.assertIn("--marker: #8a9bb5;", event_row_html(event))
 
         coerced_from_string = _coerce_display_date("2026-03-23")
         coerced_from_date = _coerce_display_date(date(2026, 3, 24))

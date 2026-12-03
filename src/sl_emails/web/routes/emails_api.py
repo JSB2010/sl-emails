@@ -689,6 +689,7 @@ def check_week_sources(week_id: str) -> Any:
         "week_id": result.week_id,
         "source_summary": result.source_summary,
         "source_health": result.source_health,
+        "events_with_drive_times": sum("drive_time" in event.metadata for event in result.week.events),
         "audience_occurrences": {audience: payload["rendered_occurrence_count"] for audience, payload in outputs.items()},
     })
     response.headers["Cache-Control"] = "no-store"

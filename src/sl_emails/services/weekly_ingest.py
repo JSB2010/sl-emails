@@ -5,9 +5,10 @@ import re
 from typing import Any
 
 from sl_emails.domain.dates import iso_to_date, utc_now_iso, week_end_for
-from sl_emails.domain.weekly import WeeklyDraftRecord, WeeklyEventRecord, default_audience_copy_overrides, default_copy_overrides, default_delivery_state
+from sl_emails.domain.weekly import WeeklyDraftRecord, WeeklyEventRecord, athletics_status, default_audience_copy_overrides, default_copy_overrides, default_delivery_state
 from sl_emails.ingest.athletics_ical import fetch_athletics_calendars
 from sl_emails.ingest.generate_games import fetch_arts_events, is_varsity_game
+from sl_emails.services.drive_times import fetch_drive_times, refresh_drive_time_metadata
 from sl_emails.services.event_shapes import (
     SourceFetchStatus,
     WeekEventsFetchResult,
@@ -377,6 +378,16 @@ def _build_source_payload(
         )
         changes = _change_report(change_items, timestamp)
         source_sync["last_refresh"] = changes
+
+    away_games = [
+        event for event in events
+        if event["kind"] == "game" and not event["is_home"]
+        and event["status"] not in {"hidden", "inactive", "archived"}
+        and not athletics_status(event["metadata"].get("source_status"))
+    ]
+    estimates = fetch_drive_times(event["location"] for event in away_games)
+    for event in away_games:
+        event["metadata"] = refresh_drive_time_metadata(event["metadata"], event["location"], estimates)
 
     return (
         {

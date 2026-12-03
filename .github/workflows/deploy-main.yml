@@ -37,6 +37,7 @@ concurrency:
 # - GOOGLE_OAUTH_CALLBACK_URL (default: https://<project-id>.web.app/auth/google/callback)
 # - PUBLIC_BASE_URL (default: FIREBASE_HOSTING_URL or https://<project-id>.web.app)
 # - GEMINI_MODEL (default: gemini-3-flash-preview)
+# - GEOAPIFY_API_KEY_SECRET_NAME (optional Secret Manager entry for away-game drive times)
 # - EMAILS_BOOTSTRAP_ALLOWED_EMAILS
 #   (default: appdev@kentdenver.org,studentleader@kentdenver.org)
 # - EMAILS_BOOTSTRAP_NOTIFICATION_EMAILS
@@ -54,6 +55,7 @@ env:
   PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL || '' }}
   GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3-flash-preview' }}
   GEMINI_API_KEY_SECRET_NAME: ${{ vars.GEMINI_API_KEY_SECRET_NAME || 'gemini-api-key' }}
+  GEOAPIFY_API_KEY_SECRET_NAME: ${{ vars.GEOAPIFY_API_KEY_SECRET_NAME || '' }}
   EMAILS_AUTOMATION_KEY: ${{ secrets.EMAILS_AUTOMATION_KEY }}
   EMAILS_SESSION_SECRET: ${{ secrets.EMAILS_SESSION_SECRET || '' }}
   GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID || '' }}
@@ -200,6 +202,11 @@ jobs:
               print(f'{key}: "{escaped}"')
           PY
 
+          SECRET_BINDINGS="GEMINI_API_KEY=${GEMINI_API_KEY_SECRET_NAME}:latest"
+          if [[ -n "${GEOAPIFY_API_KEY_SECRET_NAME}" ]]; then
+            SECRET_BINDINGS+=",GEOAPIFY_API_KEY=${GEOAPIFY_API_KEY_SECRET_NAME}:latest"
+          fi
+
           CLOUD_RUN_URL="$(
             gcloud run deploy "${CLOUD_RUN_SERVICE}" \
               --image "${{ steps.meta.outputs.image }}" \
@@ -208,7 +215,7 @@ jobs:
               --service-account "${CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT}" \
               --allow-unauthenticated \
               --env-vars-file "${ENV_FILE}" \
-              --update-secrets "GEMINI_API_KEY=${GEMINI_API_KEY_SECRET_NAME}:latest" \
+              --update-secrets "${SECRET_BINDINGS}" \
               --format='value(status.url)' \
               --quiet
           )"

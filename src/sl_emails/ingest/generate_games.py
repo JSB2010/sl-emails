@@ -40,6 +40,7 @@ from icalendar import Calendar
 from zoneinfo import ZoneInfo
 
 from sl_emails.config import FirestoreDraftPublishConfig, SIGNAGE_TIMEZONE
+from sl_emails.domain.drive_times import DRIVE_TIME_ATTRIBUTION_HTML, NEARBY_VARSITY_MINUTES, drive_time_text
 from sl_emails.domain.email_presets import (
     ARTS_CONFIG,
     DEFAULT_ARTS_CONFIG,
@@ -177,7 +178,8 @@ def event_time_sort_key(value: str) -> int:
 
 class Game:
     def __init__(self, team: str, opponent: str, date: str, time: str, location: str,
-                 is_home: bool, sport: str, description: str = "", link: str = "", icon: str = ""):
+                 is_home: bool, sport: str, description: str = "", link: str = "", icon: str = "",
+                 drive_minutes: int | None = None):
         self.team = team
         self.opponent = opponent
         self.date = date
@@ -188,6 +190,7 @@ class Game:
         self.description = description
         self.link = link
         self.icon = icon
+        self.drive_minutes = drive_minutes
         self.event_type = 'game'  # To distinguish from arts events
 
     def get_sport_config(self) -> Dict[str, str]:
@@ -793,24 +796,16 @@ def is_varsity_game(team_name: str) -> bool:
     """Determine if a game is varsity level based on team name"""
     team_lower = team_name.lower()
 
-    # Check for explicit varsity indicators
-    varsity_indicators = ['varsity', 'var']
-
-    # If it explicitly says varsity, it's varsity
-    if any(indicator in team_lower for indicator in varsity_indicators):
+    if 'junior varsity' in team_lower:
+        return False
+    if any(indicator in team_lower for indicator in ('varsity', 'var')):
         return True
-
-    # If it has JV, C Team, or grade level indicators, it's not varsity
-    non_varsity_indicators = ['jv', 'junior varsity', 'c team', '6th', '7th', '8th', 'middle school', 'ms']
+    non_varsity_indicators = ('jv', 'c team', '6th', '7th', '8th', 'middle school', 'ms')
     if any(indicator in team_lower for indicator in non_varsity_indicators):
         return False
 
-    # For middle school games, nothing is "varsity"
-    if is_middle_school_game(team_name):
-        return False
-
-    # If no specific level is mentioned and it's upper school, assume varsity
-    return True
+    # Upper-school teams without a level use the varsity schedule.
+    return not is_middle_school_game(team_name)
 
 def get_missing_weekdays(games_by_date: Dict[str, List[Game]], start_date: str, end_date: str) -> List[str]:
     """Find weekdays (Mon-Fri) that have no games but are between days that do have games"""
@@ -1168,6 +1163,16 @@ def _email_home_mark(item: Union[Game, Event]) -> str:
     return f'&nbsp;&nbsp;<span class="h" style="color:{EMAIL_RED};font-size:11px;font-weight:700;letter-spacing:.06em;">HOME</span>'
 
 
+def _email_drive_mark(item: Union[Game, Event]) -> str:
+    if getattr(item, 'event_type', '') != 'game' or item.is_home or item.drive_minutes is None:
+        return ''
+    return (
+        ' <span style="white-space:nowrap;font-size:12px;">'
+        '<strong style="font-size:11px;letter-spacing:.06em;">AWAY</strong>'
+        f' · {drive_time_text(item.drive_minutes)}</span>'
+    )
+
+
 def _email_row_html(item: Union[Game, Event], when_html: str, *, rule_below: bool = True) -> str:
     parts = email_event_parts(item)
     rule = f"border-bottom:1px solid {EMAIL_RULE};" if rule_below else ""
@@ -1204,7 +1209,7 @@ def _email_row_html(item: Union[Game, Event], when_html: str, *, rule_below: boo
     return f'''
 <tr>
 <td class="r tc" width="78" valign="top" style="width:78px;padding:11px 10px 11px 0;{rule}font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;">{when_html}</td>
-<td class="r" valign="top" style="padding:11px 0;{rule}font-size:15px;line-height:21px;">{swatch}<strong style="font-weight:600;">{escape_html(parts['title'])}</strong>{level_html}<br /><span class="i2" style="font-size:14px;line-height:20px;color:{EMAIL_INK_SOFT};">{detail_html}</span>{extra_html}</td>
+<td class="r" valign="top" style="padding:11px 0;{rule}font-size:15px;line-height:21px;">{swatch}<strong style="font-weight:600;">{escape_html(parts['title'])}</strong>{level_html}{_email_drive_mark(item)}<br /><span class="i2" style="font-size:14px;line-height:20px;color:{EMAIL_INK_SOFT};">{detail_html}</span>{extra_html}</td>
 </tr>'''
 
 
@@ -1227,7 +1232,7 @@ def _email_highlight_html(item: Union[Game, Event], when_text: str) -> str:
         f'<span class="i2" style="color:{EMAIL_INK_SOFT};"> · {_keep_together(venue)}</span>' if venue else ''
     )
     return f'''
-<tr><td class="r" style="padding:10px 0;border-bottom:1px solid {EMAIL_RULE};font-size:15px;line-height:22px;"><span style="font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;">{escape_html(when_text)}</span>&nbsp;&nbsp; {what_html}{venue_html}{_email_home_mark(item)}</td></tr>'''
+<tr><td class="r" style="padding:10px 0;border-bottom:1px solid {EMAIL_RULE};font-size:15px;line-height:22px;"><span style="font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;">{escape_html(when_text)}</span>&nbsp;&nbsp; {what_html}{venue_html}{_email_home_mark(item)}{_email_drive_mark(item)}</td></tr>'''
 
 
 def _email_day_rows(items: List[Union[Game, Event]]) -> list[tuple[Union[Game, Event], list[str]]]:
@@ -1310,6 +1315,15 @@ def _is_prime_time(item: Union[Game, Event]) -> bool:
     return 17 * 60 <= event_time_sort_key(item.time) <= 24 * 60
 
 
+def _nearby_varsity_game(item: Union[Game, Event]) -> bool:
+    return (
+        item.event_type == 'game' and not item.is_home
+        and item.drive_minutes is not None and item.drive_minutes < NEARBY_VARSITY_MINUTES
+        and is_varsity_game(item.team) and not is_middle_school_game(item.team)
+        and not _SECOND_VARSITY_PATTERN.search(item.team)
+    )
+
+
 def highlight_score(item: Union[Game, Event], *, is_middle_school: bool, homecoming_week: bool = False) -> int:
     """How strongly one event belongs in 'Worth the trip'. 0 means never."""
     occasion_bonus = 35 if special_occasion(item) else 0
@@ -1352,7 +1366,8 @@ def highlight_score(item: Union[Game, Event], *, is_middle_school: bool, homecom
     score += 25 if rival else 0
     is_homecoming_weekend = datetime.strptime(item.date, '%b %d %Y').weekday() >= 4
     score += 15 if homecoming_week and home and is_homecoming_weekend else 0
-    return score + occasion_bonus
+    score += occasion_bonus
+    return max(score, EMAIL_HIGHLIGHT_MIN_SCORE) if _nearby_varsity_game(item) else score
 
 
 def pick_email_highlights(
@@ -1366,7 +1381,9 @@ def pick_email_highlights(
     The list keeps one entry per team (or show) and at most two performances.
     """
     if len(items) < 5:
-        return []
+        items = [item for item in items if _nearby_varsity_game(item)]
+        if not items:
+            return []
 
     def day_of(item: Union[Game, Event]) -> datetime:
         return datetime.strptime(item.date, '%b %d %Y')
@@ -1443,6 +1460,8 @@ def pick_email_highlights(
             # Several days of one tournament: name the tournament, not the first day's opponent.
             first = copy.copy(first)
             first.opponent = split_matchup(first.opponent)[1]
+            if len({(item.location, item.drive_minutes) for item in run}) > 1:
+                first.drive_minutes = None
         elif not is_game and len({item.title for item in run}) > 1:
             # Nights of one show with different lineups ('Spring Music Showcase: The 303, ...').
             first = copy.copy(first)
@@ -1647,10 +1666,11 @@ def generate_html_email(
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="k" style="border-top:2px solid {EMAIL_INK};padding:16px 0 0 0;">{closing_title}{closing_text}</td></tr></table>
 </td></tr>''')
 
+    drive_credits = f"<br />{DRIVE_TIME_ATTRIBUTION_HTML}" if any(_email_drive_mark(item) for item in all_events) else ""
     blocks.append(f'''
 <tr><td class="px" style="padding:36px 28px 32px 28px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="r i2" style="border-top:1px solid {EMAIL_RULE};padding:16px 0 0 0;font-size:13px;line-height:20px;color:{EMAIL_INK_MUTED};">
-Times and places can change. The latest schedules and scores are on the <a class="i" href="{ATHLETICS_SCHEDULE_URL}" style="color:{EMAIL_INK};text-decoration:underline;">Kent Denver athletics site</a>.<br />Student Leadership Media Team
+Times and places can change. The latest schedules and scores are on the <a class="i" href="{ATHLETICS_SCHEDULE_URL}" style="color:{EMAIL_INK};text-decoration:underline;">Kent Denver athletics site</a>.<br />Student Leadership Media Team{drive_credits}
 </td></tr></table>
 </td></tr>''')
 

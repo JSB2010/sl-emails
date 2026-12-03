@@ -10,6 +10,7 @@ from typing import Dict, List
 
 from sl_emails.config import SIGNAGE_OUTPUT_HTML, SIGNAGE_REFRESH_SECONDS
 from sl_emails.domain.dates import iso_to_date
+from sl_emails.domain.drive_times import DRIVE_TIME_ATTRIBUTION_HTML, drive_time_text, saved_drive_minutes
 from sl_emails.domain.weekly import athletics_status
 from sl_emails.domain.email_presets import (
     EMAIL_ARTS_MARKER_COLOR,
@@ -341,6 +342,10 @@ body {
     font-weight: 600;
     line-height: 1.2;
 }
+
+.screen-footer a {
+    color: inherit;
+}
 """
 
 FIT_SCHEDULE_SCRIPT = """
@@ -524,6 +529,16 @@ def event_marker(event: PosterEvent) -> str:
     return EMAIL_DEFAULT_MARKER_COLOR
 
 
+def _signage_drive_minutes(event: PosterEvent) -> int | None:
+    if (
+        event.source != "athletics"
+        or (event.is_home and event.badge.upper() != "AWAY")
+        or athletics_status(event.metadata.get("source_status"))
+    ):
+        return None
+    return saved_drive_minutes(event.metadata, event.location)
+
+
 def event_row_html(event: PosterEvent) -> str:
     title = event_title(event)
     summary = event_summary(event)
@@ -539,6 +554,8 @@ def event_row_html(event: PosterEvent) -> str:
         mark = status or ("Away" if away else "Home")
         mark_style = ' class="event-row__mark"' if status or not away else ""
         meta.append(f"<span{mark_style}>{mark}</span>")
+        if (minutes := _signage_drive_minutes(event)) is not None:
+            meta.append(f"<span>{drive_time_text(minutes)}</span>")
     if category.casefold() != summary.casefold():
         meta.append(f"<span>{escape(category)}</span>")
     if audience and audience != "All School":
@@ -621,6 +638,11 @@ def generate_signage_html(
     refresh_tag = f'<meta http-equiv="refresh" content="{SIGNAGE_REFRESH_SECONDS}">' if auto_refresh else ""
     totals_html = "" if waiting else event_totals_html(events)
     fit_script = FIT_SCHEDULE_SCRIPT if events and not waiting else ""
+    drive_credits = (
+        f" · {DRIVE_TIME_ATTRIBUTION_HTML}"
+        if not waiting and any(_signage_drive_minutes(event) is not None for event in events)
+        else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -661,7 +683,7 @@ def generate_signage_html(
                 </div>
             </main>
 
-            <footer class="screen-footer">Kent Denver Student Leadership Media</footer>
+            <footer class="screen-footer">Kent Denver Student Leadership Media{drive_credits}</footer>
         </div>
     </div>
     {fit_script}

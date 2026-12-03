@@ -1169,7 +1169,9 @@ def _email_drive_mark(item: Union[Game, Event]) -> str:
     return (
         ' <span style="white-space:nowrap;font-size:12px;">'
         '<strong style="font-size:11px;letter-spacing:.06em;">AWAY</strong>'
-        f' · {drive_time_text(item.drive_minutes)}</span>'
+        ' <span class="drive-time" style="display:inline-block;padding:1px 6px;background-color:#eaf1fb;'
+        'color:#173b65;border:1px solid #a9bdd7;border-radius:4px;font-weight:700;line-height:16px;">'
+        f'{drive_time_text(item.drive_minutes)}</span></span>'
     )
 
 
@@ -1617,6 +1619,11 @@ def generate_html_email(
     schedule_label = overrides.get('schedule_label') or (EMAIL_SCHEDULE_LABEL if highlights else '')
     if schedule_label and games_by_date:
         blocks.append(_email_section_heading(schedule_label, top=36))
+    if any(_email_drive_mark(item) for item in all_events):
+        blocks.append(f'''
+<tr><td class="px i2 route-source" style="padding:12px 28px 0;font-size:11px;line-height:16px;color:{EMAIL_INK_MUTED};">
+Drive times · {DRIVE_TIME_ATTRIBUTION_HTML}
+</td></tr>''')
 
     empty_day_template = overrides.get('empty_day_template') or EMAIL_EMPTY_DAY_TEMPLATE
     all_dates = sorted(
@@ -1666,11 +1673,10 @@ def generate_html_email(
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="k" style="border-top:2px solid {EMAIL_INK};padding:16px 0 0 0;">{closing_title}{closing_text}</td></tr></table>
 </td></tr>''')
 
-    drive_credits = f"<br />{DRIVE_TIME_ATTRIBUTION_HTML}" if any(_email_drive_mark(item) for item in all_events) else ""
     blocks.append(f'''
 <tr><td class="px" style="padding:36px 28px 32px 28px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="r i2" style="border-top:1px solid {EMAIL_RULE};padding:16px 0 0 0;font-size:13px;line-height:20px;color:{EMAIL_INK_MUTED};">
-Times and places can change. The latest schedules and scores are on the <a class="i" href="{ATHLETICS_SCHEDULE_URL}" style="color:{EMAIL_INK};text-decoration:underline;">Kent Denver athletics site</a>.<br />Student Leadership Media Team{drive_credits}
+Times and places can change. The latest schedules and scores are on the <a class="i" href="{ATHLETICS_SCHEDULE_URL}" style="color:{EMAIL_INK};text-decoration:underline;">Kent Denver athletics site</a>.<br />Student Leadership Media Team
 </td></tr></table>
 </td></tr>''')
 
@@ -1693,6 +1699,7 @@ body {{ margin: 0; padding: 0; -webkit-text-size-adjust: 100%; -ms-text-size-adj
 table, td {{ mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
 img {{ border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic; }}
 a[x-apple-data-detectors] {{ color: inherit !important; text-decoration: none !important; }}
+.route-source a {{ color: inherit; }}
 @media only screen and (max-width: 620px) {{
   .outer {{ padding: 0 !important; }}
   .px {{ padding-left: 20px !important; padding-right: 20px !important; }}
@@ -1709,6 +1716,7 @@ a[x-apple-data-detectors] {{ color: inherit !important; text-decoration: none !i
   .r {{ border-color: #2a3a55 !important; }}
   .k {{ border-color: #c9d3e2 !important; }}
   .h {{ color: #ff8c8c !important; }}
+  .drive-time {{ background-color: #203a5b !important; border-color: #617d9f !important; color: #eaf1fb !important; }}
   .sw {{ outline: 1px solid #6d7f9e !important; }}
 }}
 </style>

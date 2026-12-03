@@ -5,6 +5,7 @@ from typing import Any
 
 from sl_emails.ingest.athletics_ical import fetch_athletics_calendars
 from sl_emails.ingest.generate_games import fetch_arts_events, is_varsity_game
+from sl_emails.services.drive_time_cache import DriveTimeCache
 from sl_emails.services.drive_times import fetch_drive_times, refresh_drive_time_metadata
 from sl_emails.services.event_shapes import PosterEvent, SourceFetchStatus, WeekEventsFetchResult, fetch_week_events
 
@@ -79,7 +80,8 @@ def fetch_signage_events(day_id: str) -> WeekEventsFetchResult:
 
 
 def refresh_signage_day(
-    store: SignageStore, day_id: str, *, actor: str = "system", confirm_missing: bool = False
+    store: SignageStore, day_id: str, *, actor: str = "system", confirm_missing: bool = False,
+    drive_time_cache: DriveTimeCache | None = None,
 ) -> SignageRefreshResult:
     existing = store.get_day(day_id)
     fetch_result = _coerce_fetch_result(fetch_signage_events(day_id))
@@ -107,7 +109,7 @@ def refresh_signage_day(
         if event.source == "athletics" and (event.badge == "AWAY" or not event.is_home)
         and not athletics_status(event.metadata.get("source_status"))
     ]
-    estimates = fetch_drive_times(event.location for event in away_games)
+    estimates = fetch_drive_times((event.location for event in away_games), cache=drive_time_cache)
     previous_times = {
         event.source_id: event.metadata["drive_time"]
         for event in (existing.events if existing else [])

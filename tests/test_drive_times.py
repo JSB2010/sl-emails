@@ -1,4 +1,6 @@
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -7,6 +9,7 @@ from sl_emails.ingest.generate_games import Game, pick_email_highlights
 from sl_emails.services import drive_times, signage_ingest, weekly_ingest
 from sl_emails.services.activity_log import MemoryActivityLogStore
 from sl_emails.services.admin_settings import MemoryAdminSettingsStore
+from sl_emails.services.drive_time_cache import FirestoreDriveTimeCache
 from sl_emails.services.event_shapes import PosterEvent
 from sl_emails.services.signage_store import MemorySignageStore
 from sl_emails.services.weekly_store import MemoryWeeklyEmailStore
@@ -34,7 +37,7 @@ class MockGeoapify:
         self.geocodes = {
             NAME: [place()],
             ADDRESS: [place(
-                result_type="building", housenumber="3600", lat=39.65, lon=-104.87,
+                result_type="building", housenumber="3600", street="South Yosemite Street", lat=39.65, lon=-104.87,
                 rank={"match_type": "full_match", "confidence": 1.0},
             )],
         }
@@ -113,7 +116,8 @@ def test_sunday_ingest_renders_and_saves_drive_times(client, geoapify, monkeypat
     assert "Hockey" not in highlights
     assert schedule.count("15 minutes away") == 2
     assert "20 minutes away" in schedule
-    assert "OpenStreetMap contributors" in schedule
+    assert 'class="drive-time"' in schedule
+    assert schedule.count('>OpenStreetMap</a>') == 1
     assert "Geoapify" not in preview["middle-school"]["html"]
     assert not client.get(f"/api/emails/weeks/{WEEK}/sender-output").get_json()["approved"]
 
@@ -133,13 +137,16 @@ def test_refresh_and_public_signage_keep_a_valid_time_during_outage(client, geoa
     assert client.post(path, headers=AUTH).status_code == 200
     html = client.get(f"/signage?date={DAY}").get_data(as_text=True)
     assert html.count("15 minutes away") == 1
-    assert "Geoapify" in html and "OpenStreetMap contributors" in html
+    assert 'class="event-row__drive-time">15 minutes away' in html
+    assert html.count('>OpenStreetMap</a>') == 1
+    assert "<footer" not in html
 
     events[0] = replace(events[0], location="Different Gym")
     assert client.post(path, headers=AUTH).status_code == 200
     html = client.get(f"/signage?date={DAY}").get_data(as_text=True)
     assert "Different Gym" in html
     assert "minutes away" not in html
+    assert "Geoapify" not in html
 
 
 def test_signage_refresh_clears_a_time_when_an_unchanged_venue_becomes_ambiguous(client, geoapify, monkeypatch):
@@ -188,10 +195,84 @@ def test_venue_lookup_handles_school_name_variants_and_unindexed_rink(geoapify):
         place(name="St. Mary's Academy", state_code="TX", lat=35.2, lon=-101.8),
     ]
     geoapify.geocodes[arena_address] = [place(
-        result_type="building", housenumber="2169", lat=39.013738, lon=-104.883725,
+        result_type="building", housenumber="2169", street="Field House Drive",
+        city="Colorado Springs", lat=39.013738, lon=-104.883725,
         rank={"match_type": "full_match", "confidence": 1.0},
     )]
     assert drive_times.fetch_drive_times([academy, arena]) == {academy.casefold(): 15, arena.casefold(): 20}
+
+
+def test_venue_lookup_rejects_wrong_state_and_reordered_facility_names(geoapify):
+    geoapify.geocodes["Example High School"] = [
+        place(name="Example High School", state_code="IL"),
+        place(name="Taft High School", city="Example"),
+    ]
+    geoapify.geocodes["South Stadium"] = [place(name="Stadium South Parking Lot")]
+    geoapify.geocodes["Cherry Creek H.S."] = [
+        place(name="Cherry Creek High School Parking Lot", lat=40.1),
+        place(name="Cherry Creek High School"),
+    ]
+    assert drive_times.fetch_drive_times(
+        ["Example High School", "South Stadium", "Cherry Creek H.S.", "California Trip",
+         "International School of Denver"]
+    ) == {
+        "example high school": None, "south stadium": None, "cherry creek h.s.": 15,
+        "international school of denver": None,
+    }
+    assert len(geoapify.calls) == 4
+
+
+def test_address_lookup_requires_the_requested_street_and_state(geoapify):
+    address = "12500 N. Delaware St., Westminster, CO"
+    geoapify.geocodes[address] = [
+        place(result_type="building", housenumber="12500", street=street, city="Westminster",
+              state_code=state, lat=lat, rank={"confidence": 0.9})
+        for street, state, lat in [
+            ("Delaware Drive", "CO", 39.6),
+            ("North Delaware Street", "CA", 32.5),
+            ("North Delaware Street", "CO", 39.923857),
+        ]
+    ]
+    assert drive_times.fetch_drive_times([address]) == {address.casefold(): 20}
+    assert geoapify.calls[1][1]["waypoints"].endswith("|39.923857,-104.9362321")
+
+
+def test_weekly_email_and_signage_reuse_the_same_venue_cache(client, geoapify, monkeypatch):
+    records = {}
+    cache = SimpleNamespace(
+        load=lambda keys, _: {key: records[key] for key in keys if key in records},
+        save=lambda values, _: records.update(values),
+    )
+    client.application.config["DRIVE_TIME_CACHE"] = cache
+    monkeypatch.setitem(drive_times.VENUE_LOOKUPS, NAME.casefold(), ADDRESS)
+    monkeypatch.setattr(weekly_ingest, "fetch_week_events", lambda *_, **__: [game(NAME)])
+    monkeypatch.setattr(signage_ingest, "fetch_signage_events", lambda _: [game(ADDRESS)])
+    assert client.post(f"/api/emails/automation/weeks/{WEEK}/scheduled-ingest", headers=AUTH).status_code == 200
+    assert len(geoapify.calls) == 2
+    assert client.post(f"/api/signage/automation/days/{DAY}/refresh", headers=AUTH).status_code == 200
+    upper = client.post(f"/api/emails/weeks/{WEEK}/preview").get_json()["outputs"]["upper-school"]["html"]
+    board = client.get(f"/signage?date={DAY}").get_data(as_text=True)
+    assert 'class="drive-time"' in upper and "20 minutes away" in upper
+    assert 'class="event-row__drive-time">20 minutes away' in board
+    assert len(geoapify.calls) == 2
+
+
+def test_firestore_cache_expires_routes_and_unresolved_venues_separately():
+    records = {}
+    client = SimpleNamespace(
+        collection=lambda _: SimpleNamespace(document=lambda key: key),
+        batch=lambda: SimpleNamespace(set=records.__setitem__, commit=lambda **_: None),
+        get_all=lambda keys, **_: [
+            SimpleNamespace(id=key, exists=True, to_dict=lambda key=key: records[key])
+            for key in keys if key in records
+        ],
+    )
+    cache = FirestoreDriveTimeCache(lambda: client)
+    start = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    cache.save({"school": 15, "unresolved": None}, start)
+    assert cache.load(["school", "unresolved"], start) == {"school": 15, "unresolved": None}
+    assert cache.load(["school", "unresolved"], start + timedelta(days=1)) == {"school": 15}
+    assert cache.load(["school"], start + timedelta(days=30)) == {}
 
 
 def test_nearby_first_varsity_game_can_fill_a_sparse_weeks_highlight():

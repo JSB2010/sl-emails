@@ -152,11 +152,11 @@ Weeks marked `skip` are intentionally suppressed. Existing drafts are never over
 
 The Sunday draft, manual source refresh, and daily signage refresh use Geoapify to look up each distinct away venue and calculate drive time from Kent Denver. The free-flow routing profile uses road speeds and does not forecast traffic. Games with unresolved venues have no badge. Varsity away games under 20 minutes can appear in “Worth the trip.”
 
-1. Create a [Geoapify project](https://myprojects.geoapify.com/) on the Free plan. It allows 3,000 credits per day and does not require a payment card. Each resolved venue uses one lookup and one route request per refresh.
+1. Create a [Geoapify project](https://myprojects.geoapify.com/) on the Free plan. It allows 3,000 credits per day and does not require a payment card. A venue missing from the cache uses one lookup and, if matched, one route request.
 2. Save the API key as a Secret Manager secret. Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` on that secret.
 3. Set the GitHub repository variable `GEOAPIFY_API_KEY_SECRET_NAME` to the secret name for GitHub Actions deployments. For a manual Cloud Run deploy, mount the secret as `GEOAPIFY_API_KEY`. For local testing, pass `GEOAPIFY_API_KEY` in the environment.
 
-Drive times calculated on refresh are saved with the event. A change to the venue hides the previous time until a refresh resolves the new venue.
+Email and signage refreshes share a Firestore cache in `athleticsDriveTimes`. Resolved venues are reused for 30 days and unresolved venues for one day. API failures are retried on later refreshes and can fall back to an estimate already saved on an unchanged event. Drive times are also saved with the event for rendering. A change to the venue hides the previous time until a refresh resolves the new venue.
 
 ## Local Cloud Run-Style Run
 

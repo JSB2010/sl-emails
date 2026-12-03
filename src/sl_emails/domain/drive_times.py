@@ -6,8 +6,8 @@ from typing import Any
 
 
 DRIVE_TIME_ATTRIBUTION_HTML = (
-    'Drive times by <a href="https://www.geoapify.com/">Geoapify</a> · '
-    '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>'
+    '<a href="https://www.geoapify.com/">Geoapify</a> · '
+    '<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
 )
 NEARBY_VARSITY_MINUTES = 20
 
@@ -16,7 +16,7 @@ def venue_name(location: str) -> str:
     venue = " ".join((location or "").split())
     if venue.casefold() in {
         "", "tba", "tbd", "location tba", "location tbd", "to be announced",
-        "to be determined", "on campus", "away", "various locations",
+        "to be determined", "on campus", "away", "various locations", "california trip",
     }:
         return ""
     return venue

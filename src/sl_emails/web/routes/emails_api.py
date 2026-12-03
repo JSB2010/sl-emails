@@ -19,7 +19,7 @@ from sl_emails.services.weekly_outputs import renderable_events_for_audience
 from sl_emails.services.weekly_store import MemoryWeeklyEmailStore, WeeklyDraftConflict, build_blank_week_payload
 from sl_emails.web.request_protection import HONEYPOT_FIELD, RequestProtectionError, first_forwarded_ip
 
-from ..support import current_public_base_url, current_user_email, ensure_admin_settings, get_activity_store, get_emails_store, get_request_protector, get_request_store, json_error, require_automation_key, require_emails_admin, require_emails_operator, update_week_metadata_safely, write_activity
+from ..support import current_public_base_url, current_user_email, ensure_admin_settings, get_activity_store, get_drive_time_cache, get_emails_store, get_request_protector, get_request_store, json_error, require_automation_key, require_emails_admin, require_emails_operator, update_week_metadata_safely, write_activity
 
 
 blueprint = Blueprint("emails_api", __name__, url_prefix="/api/emails")
@@ -160,7 +160,7 @@ def source_refresh(week_id: str) -> Any:
     actor = actor_for_request()
     normalized_week_id = canonical_week_id(week_id)
     try:
-        result = source_refresh_week(get_emails_store(), normalized_week_id)
+        result = source_refresh_week(get_emails_store(), normalized_week_id, drive_time_cache=get_drive_time_cache())
         updated_week = update_week_status(
             normalized_week_id,
             {
@@ -702,7 +702,7 @@ def scheduled_ingest(week_id: str) -> Any:
     actor = actor_for_request("google-apps-script")
     normalized_week_id = canonical_week_id(week_id)
     try:
-        result = scheduled_ingest_week(get_emails_store(), normalized_week_id)
+        result = scheduled_ingest_week(get_emails_store(), normalized_week_id, drive_time_cache=get_drive_time_cache())
         updated_week = update_week_status(
             normalized_week_id,
             {

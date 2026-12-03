@@ -21,6 +21,7 @@ from sl_emails.config import WEB_TEMPLATES_DIR as TEMPLATE_DIR
 from sl_emails.domain.dates import iso_to_date, today_in_timezone
 from sl_emails.services.activity_log import FirestoreActivityLogStore
 from sl_emails.services.admin_settings import DEFAULT_ALLOWED_ADMIN_EMAILS, FirestoreAdminSettingsStore, normalize_automation_metadata, normalize_email_list
+from sl_emails.services.drive_time_cache import DriveTimeCache, FirestoreDriveTimeCache
 from sl_emails.services.request_store import FirestoreEventRequestStore
 from sl_emails.services.signage_store import FirestoreSignageStore
 from sl_emails.services.weekly_store import FirestoreWeeklyEmailStore
@@ -42,6 +43,15 @@ def get_signage_store() -> FirestoreSignageStore:
         store = FirestoreSignageStore()
         current_app.config["SIGNAGE_STORE"] = store
     return store
+
+
+def get_drive_time_cache() -> DriveTimeCache | None:
+    if "DRIVE_TIME_CACHE" in current_app.config:
+        return current_app.config["DRIVE_TIME_CACHE"]
+    store = get_emails_store()
+    if isinstance(store, FirestoreWeeklyEmailStore):
+        return FirestoreDriveTimeCache(store._get_client)
+    return None
 
 
 def get_settings_store() -> FirestoreAdminSettingsStore:

@@ -12,34 +12,38 @@ from sl_emails.config import SIGNAGE_OUTPUT_HTML, SIGNAGE_REFRESH_SECONDS
 from sl_emails.domain.dates import iso_to_date
 from sl_emails.domain.weekly import athletics_status
 from sl_emails.domain.email_presets import (
-    ARTS_CONFIG,
-    DEFAULT_ARTS_CONFIG,
-    DEFAULT_SCHOOL_EVENT_CONFIG,
-    DEFAULT_SPORT_CONFIG,
-    SCHOOL_EVENT_CONFIG,
-    SPORT_CONFIG,
+    EMAIL_ARTS_MARKER_COLOR,
+    EMAIL_DEFAULT_MARKER_COLOR,
+    EMAIL_MARKER_COLORS,
 )
-from sl_emails.ingest.generate_games import KDS_PRIMARY_LOGO_URL, build_icon_html
+from sl_emails.ingest.generate_games import (
+    EMAIL_GROUND,
+    EMAIL_INK,
+    EMAIL_INK_MUTED,
+    EMAIL_INK_SOFT,
+    EMAIL_NUMERALS,
+    EMAIL_RED,
+    EMAIL_RULE,
+    EMAIL_SANS,
+    EMAIL_SERIF,
+    KDS_PRIMARY_LOGO_URL,
+)
 from sl_emails.services.event_shapes import PosterEvent
 from sl_emails.services.signage_ingest import fetch_signage_events
 
-SCREEN_STYLES = """
-:root {
-    --surface: #edf2f9;
-    --panel: rgba(255, 255, 255, 0.94);
-    --panel-strong: #ffffff;
-    --ink: #0d1f36;
-    --muted: #52697f;
-    --border: rgba(4, 30, 66, 0.11);
-    --brand: #041e42;
-    --brand-mid: #0c3a6b;
-    --brand-soft: #165191;
-    --brand-red: #a11919;
-    --brand-gold: #c49000;
-    --success: #12825a;
-    --shadow: 0 30px 80px rgba(4, 30, 66, 0.16);
-}
-
+SCREEN_STYLES = f"""
+:root {{
+    --ground: {EMAIL_GROUND};
+    --ink: {EMAIL_INK};
+    --soft-ink: {EMAIL_INK_SOFT};
+    --muted-ink: {EMAIL_INK_MUTED};
+    --rule: {EMAIL_RULE};
+    --red: {EMAIL_RED};
+    --serif: {EMAIL_SERIF};
+    --sans: {EMAIL_SANS};
+    --numerals: {EMAIL_NUMERALS};
+}}
+""" + """
 * {
     box-sizing: border-box;
     margin: 0;
@@ -50,599 +54,322 @@ body {
     width: 2500px;
     height: 1650px;
     overflow: hidden;
-    font-family: "Red Hat Text", Arial, sans-serif;
+    background: var(--ground);
     color: var(--ink);
-    background:
-        radial-gradient(circle at top left, rgba(196, 144, 0, 0.16), transparent 26%),
-        radial-gradient(circle at bottom right, rgba(12, 58, 107, 0.14), transparent 28%),
-        linear-gradient(180deg, #f4f7fb 0%, #e6edf7 100%);
-}
-
-body::before,
-body::after {
-    content: "";
-    position: fixed;
-    border-radius: 999px;
-    filter: blur(8px);
-    pointer-events: none;
-    opacity: 0.8;
-}
-
-body::before {
-    width: 420px;
-    height: 420px;
-    top: -120px;
-    right: 180px;
-    background: rgba(161, 25, 25, 0.08);
-}
-
-body::after {
-    width: 520px;
-    height: 520px;
-    bottom: -180px;
-    left: -120px;
-    background: rgba(196, 144, 0, 0.08);
+    font-family: var(--sans);
 }
 
 .screen {
-    position: relative;
     height: 100%;
-    padding: 38px 42px 30px;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
+    padding: 50px 56px;
 }
 
-.screen-header {
+.sheet {
+    height: 100%;
+    background: #fff;
     display: grid;
-    grid-template-columns: minmax(980px, 1.15fr) minmax(760px, 1fr);
-    align-items: stretch;
-    gap: 26px;
-    padding: 28px 32px;
-    border-radius: 34px;
-    background: linear-gradient(135deg, rgba(4, 30, 66, 0.98) 0%, rgba(12, 58, 107, 0.97) 100%);
-    color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    box-shadow: 0 16px 48px rgba(4, 30, 66, 0.28);
+    grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
-.screen-header__brand {
+.masthead {
     display: flex;
     align-items: center;
-    gap: 22px;
-    min-width: 0;
+    gap: 54px;
+    padding: 37px 76px 39px;
+    border-bottom: 10px solid var(--red);
+    background: var(--ink);
+    color: #fff;
 }
 
-.screen-header__logo-wrap {
-    width: 112px;
-    height: 112px;
-    border-radius: 28px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    flex-shrink: 0;
-}
-
-.screen-header__logo {
-    width: 90px;
-    height: auto;
-}
-
-.screen-header__eyebrow {
+.masthead__logo {
     display: block;
-    margin-bottom: 10px;
-    font-size: 22px;
-    font-weight: 800;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.72);
+    width: 154px;
+    height: 134px;
+    object-fit: contain;
 }
 
-.screen-header__title {
-    font-family: "Crimson Pro", Georgia, serif;
-    font-size: 96px;
-    font-weight: 700;
-    line-height: 0.95;
-    letter-spacing: -0.03em;
-}
-
-.screen-header__date {
-    margin-top: 10px;
-    font-size: 38px;
+.masthead h1 {
+    font-family: var(--serif);
+    font-size: 110px;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.88);
+    line-height: .88;
+    letter-spacing: -.022em;
 }
 
-.screen-header__stats {
-    align-self: stretch;
-    display: grid;
-    grid-template-columns: repeat(var(--stats-columns, 3), minmax(0, 1fr));
-    gap: 14px;
-}
-
-.summary-pill {
-    min-width: 0;
-    padding: 18px 22px;
-    border-radius: 22px;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    backdrop-filter: blur(8px);
-    min-height: 98px;
-}
-
-.summary-pill__label {
-    display: block;
-    font-size: 17px;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.7);
-}
-
-.summary-pill__value {
-    display: block;
-    margin-top: 8px;
-    font-family: "Crimson Pro", Georgia, serif;
-    font-size: 50px;
-    line-height: 1;
-    color: #ffffff;
+.masthead p {
+    margin-top: 14px;
+    color: #c3ccda;
+    font-size: 31px;
+    font-weight: 600;
+    line-height: 1.2;
 }
 
 .screen-main {
-    flex: 1;
+    display: grid;
+    grid-template-columns: 355px minmax(0, 1fr);
+    align-items: start;
+    gap: 70px;
+    padding: 70px 76px 28px;
     min-height: 0;
-    display: flex;
 }
 
-.screen[data-density="compact"] .screen-header {
-    grid-template-columns: minmax(940px, 1.08fr) minmax(720px, 1fr);
-    padding: 26px 30px;
+.date-rail,
+.schedule {
+    border-top: 6px solid var(--ink);
 }
 
-.screen[data-density="compact"] .screen-header__title {
-    font-size: 90px;
+.schedule {
+    align-self: stretch;
+    min-height: 0;
 }
 
-.screen[data-density="compact"] .summary-pill {
-    padding: 16px 18px;
-    min-height: 92px;
+.date-rail {
+    padding-top: 30px;
 }
 
-.screen[data-density="compact"] .summary-pill__label {
-    font-size: 16px;
+.board-date {
+    display: block;
 }
 
-.screen[data-density="compact"] .summary-pill__value {
-    font-size: 46px;
+.board-date__weekday {
+    font-size: 39px;
+    font-weight: 700;
+    line-height: 1.1;
 }
 
-.screen[data-density="dense"] {
-    gap: 16px;
+.board-date__day {
+    display: block;
+    margin: 2px 0 8px -9px;
+    font-family: var(--numerals);
+    font-size: 244px;
+    font-weight: 600;
+    font-variant-numeric: lining-nums;
+    line-height: .84;
+    letter-spacing: -.045em;
 }
 
-.screen[data-density="dense"] .screen-header {
-    grid-template-columns: minmax(900px, 1.02fr) minmax(720px, 1fr);
-    gap: 22px;
-    padding: 24px 28px;
-}
-
-.screen[data-density="dense"] .screen-header__logo-wrap {
-    width: 104px;
-    height: 104px;
-}
-
-.screen[data-density="dense"] .screen-header__logo {
-    width: 84px;
-}
-
-.screen[data-density="dense"] .screen-header__eyebrow {
-    margin-bottom: 8px;
-    font-size: 20px;
-}
-
-.screen[data-density="dense"] .screen-header__title {
-    font-size: 84px;
-}
-
-.screen[data-density="dense"] .screen-header__date {
-    margin-top: 10px;
+.board-date__month {
     font-size: 34px;
+    font-weight: 600;
+    line-height: 1.15;
 }
 
-.screen[data-density="dense"] .summary-pill {
-    padding: 15px 18px;
-    min-height: 88px;
+.event-totals {
+    margin-top: 62px;
 }
 
-.screen[data-density="dense"] .summary-pill__label {
-    font-size: 15px;
-}
-
-.screen[data-density="dense"] .summary-pill__value {
-    font-size: 44px;
-}
-
-.stage {
-    flex: 1;
-    min-height: 0;
+.event-totals div {
     display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 22px;
-    border-radius: 34px;
-    background: var(--panel);
-    border: 1px solid rgba(255, 255, 255, 0.7);
-    box-shadow: var(--shadow);
-    backdrop-filter: blur(14px);
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 17px 0;
+    border-top: 2px solid var(--rule);
+    color: var(--soft-ink);
+    font-size: 26px;
+    line-height: 1.1;
 }
 
-.screen[data-density="compact"] .stage {
-    padding: 24px;
+.event-totals div:first-child {
+    color: var(--ink);
+    font-weight: 700;
 }
 
-.screen[data-density="dense"] .stage {
-    gap: 16px;
-    padding: 20px;
+.event-totals dd {
+    color: var(--ink);
+    font-size: 32px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
 }
 
 .board-layout {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-}
+    --time-width: 171px;
+    --title-size: 42px;
+    --time-size: 35px;
+    --detail-size: 29px;
+    --meta-size: 23px;
+    --row-space: 24px;
+    --row-min-height: 236px;
+    --copy-gap: 5px;
+    --swatch-size: 13px;
 
-.screen[data-density="dense"] .board-layout {
-    gap: 12px;
-}
-
-.board-row {
-    flex: 1;
-    min-height: 0;
     display: grid;
-    grid-template-columns: repeat(var(--row-columns, 1), minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(var(--column-count), minmax(0, 1fr));
+    column-gap: 54px;
 }
 
-.screen[data-density="dense"] .board-row {
-    gap: 12px;
+.board-layout[data-density="spotlight"] {
+    --time-width: 245px;
+    --title-size: 70px;
+    --time-size: 52px;
+    --detail-size: 44px;
+    --meta-size: 28px;
+    --row-space: 47px;
+    --row-min-height: 0px;
+    --copy-gap: 10px;
+    --swatch-size: 19px;
 }
 
-.board-row > .event-card {
-    height: 100%;
+.board-layout[data-density="cozy"] {
+    --time-width: 222px;
+    --title-size: 55px;
+    --time-size: 45px;
+    --detail-size: 36px;
+    --meta-size: 26px;
+    --row-space: 28px;
+    --row-min-height: 0px;
+    --copy-gap: 7px;
+    --swatch-size: 16px;
 }
 
-.event-card {
+.board-layout[data-density="dense"] {
+    --time-width: calc(114px * var(--event-scale));
+    --title-size: calc(33px * var(--event-scale));
+    --time-size: calc(26px * var(--event-scale));
+    --detail-size: calc(24px * var(--event-scale));
+    --meta-size: calc(19px * var(--event-scale));
+    --row-space: calc(13px * var(--event-scale));
+    --row-min-height: 0px;
+    --copy-gap: calc(4px * var(--event-scale));
+    --swatch-size: calc(12px * var(--event-scale));
+
+    column-gap: 38px;
+}
+
+.event-row {
+    display: grid;
+    grid-template-columns: var(--time-width) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 17px;
+    min-height: var(--row-min-height);
+    padding: var(--row-space) 0;
+    border-bottom: 2px solid var(--rule);
+    overflow-wrap: anywhere;
+}
+
+.event-row__time {
+    font-size: var(--time-size);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.12;
+}
+
+.event-row__title {
     position: relative;
-    display: flex;
-    min-height: 0;
-    overflow: hidden;
-    border-radius: 30px;
-    border: 1px solid var(--accent-soft);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(247, 250, 255, 0.98) 100%);
-    box-shadow: 0 16px 34px rgba(4, 30, 66, 0.08);
+    padding-left: calc(var(--swatch-size) + 13px);
+    font-size: var(--title-size);
+    font-weight: 700;
+    line-height: 1.1;
 }
 
-.event-card::before {
+.event-row__title::before {
     content: "";
     position: absolute;
-    inset: 0 auto 0 0;
-    width: 14px;
-    background: linear-gradient(180deg, var(--accent) 0%, var(--accent-deep) 100%);
+    top: .42em;
+    left: 0;
+    width: var(--swatch-size);
+    height: var(--swatch-size);
+    background: var(--marker);
 }
 
-.event-card::after {
-    content: "";
-    position: absolute;
-    width: 240px;
-    height: 240px;
-    top: -80px;
-    right: -60px;
-    border-radius: 999px;
-    background: var(--accent-cloud);
+.event-row__details {
+    padding-left: calc(var(--swatch-size) + 13px);
+    margin-top: var(--copy-gap);
+    color: var(--soft-ink);
+    font-size: var(--detail-size);
+    line-height: 1.14;
 }
 
-.event-card__content {
-    position: relative;
-    z-index: 1;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 24px 24px 22px 32px;
-}
-
-.event-card__top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 18px;
-}
-
-.event-card__chips,
-.event-card__meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-}
-
-.event-chip,
-.event-meta-pill {
-    display: inline-flex;
-    align-items: center;
-    min-height: 34px;
-    padding: 7px 14px;
-    border-radius: 999px;
-    font-size: 16px;
-    font-weight: 700;
-}
-
-.event-chip--category {
-    background: var(--accent-cloud);
-    color: var(--accent-deep);
-}
-
-.event-chip--badge {
-    background: var(--badge-bg);
-    color: var(--badge-ink);
-}
-
-.event-card__icon {
-    width: 82px;
-    height: 82px;
-    min-width: 82px;
-    border-radius: 24px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, var(--accent-cloud) 100%);
-    border: 1px solid var(--accent-soft);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-.event-card__copy {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.event-card__title {
-    font-family: "Crimson Pro", Georgia, serif;
-    font-size: 62px;
-    font-weight: 700;
-    line-height: 0.98;
-    letter-spacing: -0.025em;
-}
-
-.event-card__summary {
-    color: var(--brand-mid);
-    font-size: 35px;
-    font-weight: 700;
-    line-height: 1.24;
-}
-
-.event-card__detail {
-    color: var(--muted);
-    font-size: 30px;
-    line-height: 1.38;
-}
-
-.event-card__footer {
-    margin-top: auto;
-    display: flex;
-    align-items: flex-end;
-    justify-content: flex-end;
-    gap: 14px;
-}
-
-.event-meta-pill {
-    background: rgba(4, 30, 66, 0.05);
-    color: var(--ink);
-    border: 1px solid rgba(4, 30, 66, 0.08);
-}
-
-.event-card__time {
-    min-width: 240px;
-    padding: 16px 18px;
-    border-radius: 22px;
-    background: rgba(4, 30, 66, 0.04);
-    border: 1px solid rgba(4, 30, 66, 0.08);
-    text-align: right;
-}
-
-.event-card__time-label {
+.event-row__venue {
     display: block;
-    color: #708095;
-    font-size: 16px;
-    font-weight: 800;
-    letter-spacing: 0.14em;
+    margin-top: var(--copy-gap);
+}
+
+.board-layout[data-density="dense"] .event-row__venue {
+    display: inline;
+}
+
+.board-layout[data-density="dense"] .event-row__venue::before {
+    content: " · ";
+}
+
+.event-row__meta {
+    margin-top: var(--copy-gap);
+    font-size: var(--meta-size);
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.event-row__meta span + span::before {
+    content: " · ";
+    color: var(--muted-ink);
+}
+
+.event-row__mark {
+    color: var(--red);
+    font-weight: 700;
+    letter-spacing: .05em;
     text-transform: uppercase;
 }
 
-.event-card__time-value {
-    display: block;
-    margin-top: 6px;
-    color: var(--brand);
-    font-size: 46px;
-    font-weight: 800;
+.schedule-state {
+    padding-top: 57px;
+}
+
+.schedule-state h2 {
+    font-family: var(--serif);
+    font-size: 106px;
+    font-weight: 600;
     line-height: 1;
+    letter-spacing: -.018em;
 }
 
-.event-card[data-density="spotlight"] .event-card__content {
-    padding: 40px 40px 36px 52px;
-    gap: 24px;
-}
-
-.event-card[data-density="spotlight"] .event-card__icon {
-    width: 108px;
-    height: 108px;
-    min-width: 108px;
-    border-radius: 28px;
-}
-
-.event-card[data-density="spotlight"] .event-card__title {
-    font-size: 88px;
-}
-
-.event-card[data-density="spotlight"] .event-card__summary {
-    font-size: 46px;
-}
-
-.event-card[data-density="spotlight"] .event-card__detail {
-    font-size: 34px;
-}
-
-.event-card[data-density="spotlight"] .event-card__time {
-    min-width: 280px;
-    padding: 20px 24px;
-}
-
-.event-card[data-density="spotlight"] .event-card__time-value {
-    font-size: 56px;
-}
-
-.event-card[data-density="compact"] .event-card__content {
-    padding: 22px 22px 20px 30px;
-}
-
-.event-card[data-density="compact"] .event-card__icon {
-    width: 76px;
-    height: 76px;
-    min-width: 76px;
-}
-
-.event-card[data-density="compact"] .event-card__title {
-    font-size: 58px;
-}
-
-.event-card[data-density="compact"] .event-card__summary {
-    font-size: 34px;
-}
-
-.event-card[data-density="compact"] .event-card__detail {
-    font-size: 28px;
-}
-
-.event-card[data-density="compact"] .event-card__time {
-    min-width: 214px;
-}
-
-.event-card[data-density="compact"] .event-card__time-value {
+.schedule-state p {
+    margin-top: 22px;
+    max-width: 1100px;
+    color: var(--soft-ink);
     font-size: 42px;
-}
-
-.event-card[data-density="compact"] .event-card__chips,
-.event-card[data-density="dense"] .event-card__chips {
-    gap: 8px;
-}
-
-.event-card[data-density="dense"] .event-card__content {
-    padding: 18px 18px 16px 26px;
-    gap: 12px;
-}
-
-.event-card[data-density="dense"]::before {
-    width: 11px;
-}
-
-.event-card[data-density="dense"] .event-card__icon {
-    width: 64px;
-    height: 64px;
-    min-width: 64px;
-    border-radius: 18px;
-}
-
-.event-card[data-density="dense"] .event-card__title {
-    font-size: 50px;
-}
-
-.event-card[data-density="dense"] .event-card__summary {
-    font-size: 31px;
-}
-
-.event-card[data-density="dense"] .event-card__detail {
-    font-size: 26px;
-}
-
-.event-card[data-density="dense"] .event-chip,
-.event-card[data-density="dense"] .event-meta-pill {
-    min-height: 34px;
-    padding: 8px 14px;
-    font-size: 17px;
-}
-
-.event-card[data-density="dense"] .event-card__time {
-    min-width: 180px;
-    padding: 14px 16px;
-}
-
-.event-card[data-density="dense"] .event-card__time-value {
-    font-size: 40px;
-}
-
-.event-card[data-density="dense"] .event-card__time-label {
-    font-size: 15px;
-}
-
-.empty-state {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.empty-state__card {
-    width: min(1240px, 100%);
-    padding: 64px 72px;
-    border-radius: 34px;
-    border: 1px solid rgba(4, 30, 66, 0.12);
-    background: linear-gradient(165deg, rgba(255, 255, 255, 0.98) 0%, rgba(247, 250, 255, 0.98) 100%);
-    box-shadow: 0 24px 60px rgba(4, 30, 66, 0.16);
-    text-align: center;
-}
-
-.empty-state__icon {
-    width: 132px;
-    height: 132px;
-    margin: 0 auto 28px;
-    border-radius: 34px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(4, 30, 66, 0.06);
-    color: var(--brand);
-    font-size: 68px;
-}
-
-.empty-state__title {
-    font-family: "Crimson Pro", Georgia, serif;
-    font-size: 80px;
-    line-height: 0.98;
-}
-
-.empty-state__copy {
-    margin-top: 18px;
-    color: var(--muted);
-    font-size: 34px;
-    line-height: 1.4;
+    line-height: 1.3;
 }
 
 .screen-footer {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 18px;
-    padding: 0 8px;
-    color: #55697f;
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    margin: 0 76px;
+    padding: 23px 0 30px;
+    border-top: 2px solid var(--rule);
+    color: var(--muted-ink);
+    font-size: 25px;
+    font-weight: 600;
+    line-height: 1.2;
 }
+"""
+
+FIT_SCHEDULE_SCRIPT = """
+<script>
+    (() => {
+        const board = document.querySelector(".board-layout");
+
+        function fitSchedule() {
+            const availableHeight = board.parentElement.clientHeight;
+            const fits = () => board.getBoundingClientRect().height <= availableHeight;
+            board.style.zoom = "";
+            if (fits()) return;
+
+            // Changing zoom also changes how much text fits on a line.
+            let low = 0;
+            let high = 1;
+            while (high - low > 0.01) {
+                const scale = (low + high) / 2;
+                board.style.zoom = scale;
+                if (fits()) low = scale;
+                else high = scale;
+            }
+            board.style.zoom = low;
+        }
+
+        fitSchedule();
+        if (document.fonts) document.fonts.ready.then(fitSchedule);
+    })();
+</script>
 """
 
 HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -713,21 +440,6 @@ def source_counts(events: List[PosterEvent]) -> Dict[str, int]:
     return counts
 
 
-def normalized_hex(color: str | None, fallback: str = "#041E42") -> str:
-    value = str(color or "").strip()
-    if HEX_COLOR_RE.fullmatch(value):
-        return value.upper()
-    return fallback
-
-
-def hex_to_rgba(color: str | None, alpha: float, fallback: str = "#041E42") -> str:
-    value = normalized_hex(color, fallback).lstrip("#")
-    red = int(value[0:2], 16)
-    green = int(value[2:4], 16)
-    blue = int(value[4:6], 16)
-    return f"rgba({red}, {green}, {blue}, {alpha:.3f})"
-
-
 def audience_label(audiences: list[str]) -> str:
     normalized = {str(audience or "").strip().lower() for audience in audiences if str(audience or "").strip()}
     if {"middle-school", "upper-school"}.issubset(normalized):
@@ -775,213 +487,112 @@ def event_detail(event: PosterEvent) -> str:
     return event.location or "On Campus"
 
 
-def summary_pills_html(events: List[PosterEvent]) -> str:
+def event_totals_html(events: List[PosterEvent]) -> str:
     counts = source_counts(events)
-    pills: list[str] = [
-        f"""
-        <div class="summary-pill">
-          <span class="summary-pill__label">Total Events</span>
-          <span class="summary-pill__value">{counts['total']}</span>
-        </div>
-        """,
-    ]
-    if counts["athletics"]:
-        pills.append(
-            f"""
-            <div class="summary-pill">
-              <span class="summary-pill__label">Athletics</span>
-              <span class="summary-pill__value">{counts['athletics']}</span>
-            </div>
-            """
-        )
-    if counts["arts"]:
-        pills.append(
-            f"""
-            <div class="summary-pill">
-              <span class="summary-pill__label">Arts</span>
-              <span class="summary-pill__value">{counts['arts']}</span>
-            </div>
-            """
-        )
-    if counts["custom"]:
-        pills.append(
-            f"""
-            <div class="summary-pill">
-              <span class="summary-pill__label">School Events</span>
-              <span class="summary-pill__value">{counts['custom']}</span>
-            </div>
-            """
-        )
-    return "".join(pills)
-
-
-def layout_plan(total_events: int) -> dict[str, object]:
-    if total_events <= 1:
-        return {"rows": [1], "density": "spotlight"}
-    if total_events == 2:
-        return {"rows": [2], "density": "spotlight"}
-    if total_events == 3:
-        return {"rows": [3], "density": "cozy"}
-    if total_events == 4:
-        return {"rows": [2, 2], "density": "cozy"}
-    if total_events == 5:
-        return {"rows": [3, 2], "density": "compact"}
-    if total_events == 6:
-        return {"rows": [3, 3], "density": "compact"}
-    if total_events == 7:
-        return {"rows": [4, 3], "density": "dense"}
-    if total_events == 8:
-        return {"rows": [4, 4], "density": "dense"}
-    if total_events == 9:
-        return {"rows": [3, 3, 3], "density": "dense"}
-    if total_events == 10:
-        return {"rows": [5, 5], "density": "dense"}
-
-    rows: list[int] = []
-    remaining = total_events
-    while remaining > 0:
-        chunk = 5 if remaining >= 5 else remaining
-        rows.append(chunk)
-        remaining -= chunk
-    return {"rows": rows, "density": "dense"}
-
-
-def event_card_html(event: PosterEvent, *, density: str) -> str:
-    config = event_display_config(event)
-    accent_color = normalized_hex(event.accent or config.get("accent_color") or config.get("border_color"))
-    badge = event_badge_style(event)
-    title = escape(event_title(event))
-    summary = escape(event_summary(event))
-    detail = escape(event_detail(event))
-    category = escape(event.category or source_label(event))
-    icon_size = {"spotlight": 66, "cozy": 54, "compact": 46, "dense": 36}.get(density, 46)
-    icon_html = build_icon_html(config.get("icon"), f"{event.category or event.title} icon", size=icon_size)
-    category_chip = f'<span class="event-chip event-chip--category">{category}</span>'
-    badge_chip = (
-        f'<span class="event-chip event-chip--badge">{escape(badge["text"])}</span>'
-        if event.source == "athletics"
-        else ""
+    labels = {"athletics": "Athletics", "arts": "Arts", "custom": "School Events"}
+    rows = [f"<div><dt>Total Events</dt><dd>{counts['total']}</dd></div>"]
+    rows.extend(
+        f"<div><dt>{label}</dt><dd>{counts[key]}</dd></div>"
+        for key, label in labels.items()
+        if counts[key]
     )
+    return f'<dl class="event-totals">{"".join(rows)}</dl>'
+
+
+def layout_plan(total_events: int) -> tuple[list[int], str]:
+    if total_events <= 2:
+        return [total_events], "spotlight"
+    if total_events <= 4:
+        return [total_events], "cozy"
+
+    columns, density = (2, "compact") if total_events <= 8 else (3, "dense")
+    per_column, remainder = divmod(total_events, columns)
+    return [per_column + (i < remainder) for i in range(columns)], density
+
+
+def event_marker(event: PosterEvent) -> str:
+    if event.source == "arts":
+        return EMAIL_ARTS_MARKER_COLOR
+    if event.source == "athletics":
+        for label in (event.metadata.get("sport"), event.category, event.team, event.title):
+            sport = str(label or "").lower()
+            for key, color in EMAIL_MARKER_COLORS.items():
+                if key in sport:
+                    return color
+    elif HEX_COLOR_RE.fullmatch(event.accent or ""):
+        return event.accent
+    return EMAIL_DEFAULT_MARKER_COLOR
+
+
+def event_row_html(event: PosterEvent) -> str:
+    title = event_title(event)
+    summary = event_summary(event)
+    detail = event_detail(event)
+    category = event.category or source_label(event)
     audience = audience_label(event.audiences)
     status = athletics_status(event.metadata.get("source_status")) if event.source == "athletics" else ""
     event_time = "TBA" if status else (event.time or "TBA")
-    meta_pills: list[str] = []
+
+    meta = []
+    if event.source == "athletics":
+        away = (event.badge or "").strip().upper() == "AWAY" or not event.is_home
+        mark = status or ("Away" if away else "Home")
+        mark_style = ' class="event-row__mark"' if status or not away else ""
+        meta.append(f"<span{mark_style}>{mark}</span>")
+    if category.casefold() != summary.casefold():
+        meta.append(f"<span>{escape(category)}</span>")
     if audience and audience != "All School":
-        meta_pills.append(f'<span class="event-meta-pill">{escape(audience)}</span>')
-    meta_html = "".join(meta_pills)
-    footer_meta_html = f'<div class="event-card__meta">{meta_html}</div>' if meta_html else ""
+        meta.append(f"<span>{escape(audience)}</span>")
+    meta_html = f'<p class="event-row__meta">{" ".join(meta)}</p>' if meta else ""
 
     return f"""
-    <article
-      class="event-card"
-      data-density="{density}"
-      style="--accent: {accent_color}; --accent-deep: {normalized_hex(config.get('border_color') or accent_color)}; --accent-soft: {hex_to_rgba(accent_color, 0.20)}; --accent-cloud: {hex_to_rgba(accent_color, 0.10)}; --badge-bg: {badge['background']}; --badge-ink: {badge['color']};"
-    >
-      <div class="event-card__content">
-        <div class="event-card__top">
-          <div class="event-card__chips">
-            {category_chip}
-            {badge_chip}
-          </div>
-          <div class="event-card__icon">{icon_html}</div>
-        </div>
-
-        <div class="event-card__copy">
-          <h2 class="event-card__title">{title}</h2>
-          <p class="event-card__summary">{summary}</p>
-          <p class="event-card__detail">{detail}</p>
-        </div>
-
-        <div class="event-card__footer">
-          {footer_meta_html}
-          <div class="event-card__time">
-            <span class="event-card__time-label">Start</span>
-            <span class="event-card__time-value">{escape(event_time)}</span>
-          </div>
+    <article class="event-row" style="--marker: {event_marker(event)};">
+      <p class="event-row__time">{escape(event_time)}</p>
+      <div>
+        <h2 class="event-row__title">{escape(title)}</h2>
+        <div class="event-row__details">
+          <p>{escape(summary)} <span class="event-row__venue">{escape(detail)}</span></p>
+          {meta_html}
         </div>
       </div>
     </article>
     """
 
 
-def empty_state_html() -> str:
-    return """
-    <section class="empty-state">
-      <div class="empty-state__card">
-        <div class="empty-state__icon">📅</div>
-        <h2 class="empty-state__title">No Events Today</h2>
-        <p class="empty-state__copy">The daily board is clear for now. Check back tomorrow for the latest games, performances, and campus events.</p>
-      </div>
-    </section>
-    """
-
-
-def events_layout_html(events: List[PosterEvent]) -> str:
+def events_layout_html(events: List[PosterEvent], *, waiting: bool) -> str:
+    if waiting:
+        return """
+        <section class="schedule-state">
+          <h2>Waiting for today's events</h2>
+          <p>This screen will refresh automatically.</p>
+        </section>
+        """
     if not events:
-        return empty_state_html()
+        return """
+        <section class="schedule-state">
+          <h2>No Events Today</h2>
+          <p>Check back tomorrow for games, performances, and campus events.</p>
+        </section>
+        """
 
     featured, regular = categorize_events(events)
     ordered_events = featured + regular
-    plan = layout_plan(len(ordered_events))
-    rows = list(plan["rows"])
-    density = str(plan["density"])
-
-    parts = ['<section class="board-layout">']
+    columns, density = layout_plan(len(ordered_events))
+    column_count = len(columns)
+    event_scale = min(1.0, 7 / columns[0])
+    parts = [
+        f'<section class="board-layout" aria-label="Schedule" data-density="{density}" '
+        f'style="--column-count: {column_count}; --event-scale: {event_scale:.4f};">'
+    ]
     cursor = 0
-    for row_columns in rows:
-        row_events = ordered_events[cursor:cursor + row_columns]
-        cursor += row_columns
-        cards = "".join(event_card_html(event, density=density) for event in row_events)
-        parts.append(
-            f"""
-            <div class="board-row" style="--row-columns: {row_columns};">
-              {cards}
-            </div>
-            """
-        )
-
+    for column_size in columns:
+        column_events = ordered_events[cursor:cursor + column_size]
+        cursor += column_size
+        rows = "".join(event_row_html(event) for event in column_events)
+        parts.append(f'<div class="board-column">{rows}</div>')
     parts.append("</section>")
     return "".join(parts)
 
-def event_display_config(event: PosterEvent) -> Dict[str, str]:
-    event_key = (event.category or event.title or "").lower()
-    if event.source == "athletics":
-        team_key = (event.team or event.title or "").lower()
-        for sport_key, config in SPORT_CONFIG.items():
-            if sport_key in team_key or sport_key in event_key:
-                return dict(config)
-        return dict(DEFAULT_SPORT_CONFIG)
-
-    for category_key, config in ARTS_CONFIG.items():
-        if category_key in event_key:
-            return dict(config)
-    for category_key, config in SCHOOL_EVENT_CONFIG.items():
-        if category_key in event_key:
-            return dict(config)
-    return dict(DEFAULT_ARTS_CONFIG if event.source == "arts" else DEFAULT_SCHOOL_EVENT_CONFIG)
-
-
-def event_badge_style(event: PosterEvent) -> Dict[str, str]:
-    badge = (event.badge or "").strip().upper()
-    if event.source == "athletics":
-        if status := athletics_status(event.metadata.get("source_status")):
-            return {"background": "#fee2e2", "color": "#991b1b", "text": status}
-        if badge == "AWAY" or not event.is_home:
-            return {
-                "background": "#fef3c7",
-                "color": "#92400e",
-                "text": "Away",
-            }
-        return {
-            "background": "#dcfce7",
-            "color": "#166534",
-            "text": "Home",
-        }
-    return {
-        "background": "#e0e7ff",
-        "color": "#3730a3",
-        "text": "Event",
-    }
 
 def _coerce_display_date(target_date: date | datetime | str | None) -> datetime:
     if target_date is None:
@@ -994,68 +605,69 @@ def _coerce_display_date(target_date: date | datetime | str | None) -> datetime:
 
 
 def generate_signage_html(
-    events: List[PosterEvent], target_date: date | datetime | str | None = None, *, auto_refresh: bool = False
+    events: List[PosterEvent],
+    target_date: date | datetime | str | None = None,
+    *,
+    auto_refresh: bool = False,
+    waiting: bool = False,
 ) -> str:
-    """Generate the complete HTML for digital signage
-
-    Args:
-        events: List of games and events to display
-        target_date: The date to display. If None, uses current date.
-    """
+    """Render the fixed-size daily board for the web route or standalone export."""
     target_date = _coerce_display_date(target_date)
+    day_id = target_date.date().isoformat()
     date_display = target_date.strftime("%A, %B %d, %Y")
-
-    logo_url = KDS_PRIMARY_LOGO_URL
-    board_density = str(layout_plan(len(events)).get("density", "dense")) if events else "spotlight"
-    content_html = events_layout_html(events)
+    date_weekday = target_date.strftime("%A")
+    date_month = target_date.strftime("%B %Y")
+    title = "Waiting for today's events" if waiting else f"Kent Denver Events - {date_display}"
     refresh_tag = f'<meta http-equiv="refresh" content="{SIGNAGE_REFRESH_SECONDS}">' if auto_refresh else ""
+    totals_html = "" if waiting else event_totals_html(events)
+    fit_script = FIT_SCHEDULE_SCRIPT if events and not waiting else ""
 
-    html = f"""<!DOCTYPE html>
+    return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     {refresh_tag}
-    <title>Kent Denver Events - {date_display}</title>
+    <title>{title}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@500;600;700&family=Red+Hat+Text:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600&amp;family=Red+Hat+Text:wght@400;600;700&amp;display=swap" rel="stylesheet">
     <style>
         {SCREEN_STYLES}
     </style>
 </head>
 <body>
-    <div class="screen" data-density="{board_density}">
-        <header class="screen-header">
-            <div class="screen-header__brand">
-                <div class="screen-header__logo-wrap">
-                    <img src="{logo_url}" alt="Kent Denver" class="screen-header__logo">
-                </div>
+    <div class="screen">
+        <div class="sheet">
+            <header class="masthead">
+                <img src="{KDS_PRIMARY_LOGO_URL}" alt="" class="masthead__logo" width="154" height="134">
                 <div>
-                    <span class="screen-header__eyebrow">Kent Denver Digital Signage</span>
-                    <h1 class="screen-header__title">Today's Events</h1>
-                    <div class="screen-header__date">{date_display}</div>
+                    <h1>Today's Events</h1>
+                    <p>Kent Denver School</p>
                 </div>
-            </div>
-            <div class="screen-header__stats">
-                {summary_pills_html(events)}
-            </div>
-        </header>
+            </header>
 
-        <main class="screen-main">
-            <section class="stage">
-                {content_html}
-            </section>
-        </main>
+            <main class="screen-main">
+                <div class="date-rail">
+                    <time class="board-date" datetime="{day_id}" aria-label="{date_display}">
+                        <span class="board-date__weekday">{date_weekday}</span>
+                        <span class="board-date__day">{target_date.day}</span>
+                        <span class="board-date__month">{date_month}</span>
+                    </time>
+                    {totals_html}
+                </div>
+                <div class="schedule">
+                    {events_layout_html(events, waiting=waiting)}
+                </div>
+            </main>
 
-        <footer class="screen-footer">
-            <span>Kent Denver Student Leadership Media</span>
-        </footer>
+            <footer class="screen-footer">Kent Denver Student Leadership Media</footer>
+        </div>
     </div>
+    {fit_script}
 </body>
 </html>"""
 
-    return html
 
 def main():
     """Main function to generate digital signage"""

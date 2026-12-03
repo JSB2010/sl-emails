@@ -200,6 +200,9 @@ class AppApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
         self.assertIn('http-equiv="refresh" content="120"', response.get_data(as_text=True))
+        self.assertIn("Waiting for today's events", response.get_data(as_text=True))
+        self.assertNotIn("<dt>Total Events</dt>", response.get_data(as_text=True))
+        self.assertIn('datetime="2026-04-03"', response.get_data(as_text=True))
         self.assertEqual(response.headers.get("Cache-Control"), "no-store, max-age=0")
 
         signage_store = self.client.application.config["SIGNAGE_STORE"]

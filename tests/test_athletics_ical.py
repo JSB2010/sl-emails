@@ -7,7 +7,7 @@ from requests.exceptions import ConnectionError
 from sl_emails.ingest import athletics_ical
 from sl_emails.services import signage_ingest
 from sl_emails.services.signage_store import MemorySignageStore
-from sl_emails.signage.generate_signage import event_card_html
+from sl_emails.signage.generate_signage import event_row_html
 
 
 def team_calendar(title, *events):
@@ -88,7 +88,9 @@ class AthleticsCalendarTests(unittest.TestCase):
         self.assertEqual(event.opponent, "Roosevelt")
         self.assertEqual(event.time, "TBA")
         self.assertTrue(event.is_home)
-        self.assertIn(">Postponed</span>", event_card_html(event, density="spotlight"))
+        row = event_row_html(event)
+        self.assertIn(">Postponed</span>", row)
+        self.assertIn(">TBA</p>", row)
 
     @patch.object(athletics_ical, "TEAM_IDS", (151,))
     @patch.object(athletics_ical.requests, "get")

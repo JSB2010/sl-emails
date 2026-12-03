@@ -121,13 +121,9 @@ def _signage_no_store_response(body: str, *, status: int, mimetype: str) -> Resp
     return response
 
 
-def _signage_retry_response(status: int) -> Response:
+def _signage_retry_response(status: int, day_id: str) -> Response:
     return _signage_no_store_response(
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        "<title>Waiting for today's events</title>"
-        f'<meta http-equiv="refresh" content="{SIGNAGE_REFRESH_SECONDS}">'
-        "</head><body><main><h1>Waiting for today's events</h1>"
-        "<p>This screen will refresh automatically.</p></main></body></html>",
+        generate_signage_html([], day_id, auto_refresh=True, waiting=True),
         status=status,
         mimetype="text/html",
     )
@@ -183,7 +179,7 @@ def serve_signage() -> Response:
         if preview_day_id is not None:
             return _signage_no_store_response(str(exc), status=503, mimetype="text/plain")
         current_app.logger.exception("Could not read the signage snapshot")
-        return _signage_retry_response(503)
+        return _signage_retry_response(503, day_id)
     fallback_served = False
     if day is None:
         fallback_day_id = None if preview_day_id is not None else _signage_rollover_fallback_day_id(day_id)
@@ -192,14 +188,14 @@ def serve_signage() -> Response:
                 day = get_signage_store().get_day(fallback_day_id)
             except (RuntimeError, GoogleAPICallError, RetryError):
                 current_app.logger.exception("Could not read the previous signage snapshot")
-                return _signage_retry_response(503)
+                return _signage_retry_response(503, day_id)
             if day is not None:
                 day_id = fallback_day_id
                 fallback_served = True
         if day is None:
             if preview_day_id is not None:
                 return _signage_no_store_response("Signage snapshot not found.", status=404, mimetype="text/plain")
-            return _signage_retry_response(404)
+            return _signage_retry_response(404, day_id)
     response = Response(generate_signage_html(day.poster_events(), day_id, auto_refresh=preview_day_id is None), mimetype="text/html")
     response.headers["Cache-Control"] = _signage_cache_control(preview_day_id, fallback_served=fallback_served)
     return response

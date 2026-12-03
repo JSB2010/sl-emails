@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Response, current_app, jsonify, redirect, request, session, url_for
 
-from sl_emails.config import EMAILS_AUTOMATION_KEY_ENV
+from sl_emails.config import EMAILS_AUTOMATION_KEY_ENV, SIGNAGE_REFRESH_SECONDS
 from sl_emails.config import EMAILS_BOOTSTRAP_ALLOWED_EMAILS_ENV
 from sl_emails.config import EMAILS_BOOTSTRAP_NOTIFICATION_EMAILS_ENV
 from sl_emails.config import SIGNAGE_ROLLOVER_GRACE_HOURS
@@ -152,9 +152,9 @@ def _signage_cache_control(preview_day_id: str | None = None, *, fallback_served
     if preview_day_id is not None:
         return "no-store, max-age=0"
     if fallback_served:
-        ttl_seconds = min(300, _seconds_until_signage_rollover_deadline())
+        ttl_seconds = min(SIGNAGE_REFRESH_SECONDS, _seconds_until_signage_rollover_deadline())
         return f"public, max-age={ttl_seconds}, s-maxage={ttl_seconds}"
-    ttl_seconds = _seconds_until_next_signage_midnight()
+    ttl_seconds = min(SIGNAGE_REFRESH_SECONDS, _seconds_until_next_signage_midnight())
     return f"public, max-age={ttl_seconds}, s-maxage={ttl_seconds}"
 
 
@@ -181,7 +181,7 @@ def serve_signage() -> Response:
                 fallback_served = True
         if day is None:
             return _signage_no_store_response("Signage snapshot not found.", status=404, mimetype="text/plain")
-    response = Response(generate_signage_html(day.poster_events(), day_id), mimetype="text/html")
+    response = Response(generate_signage_html(day.poster_events(), day_id, auto_refresh=preview_day_id is None), mimetype="text/html")
     response.headers["Cache-Control"] = _signage_cache_control(preview_day_id, fallback_served=fallback_served)
     return response
 

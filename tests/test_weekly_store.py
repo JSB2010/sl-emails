@@ -66,7 +66,7 @@ class _FakeCollection:
     def document(self, document_id):
         return _FakeDocumentRef(self._store, document_id)
 
-    def stream(self):
+    def stream(self, transaction=None):
         snapshots = []
         for document_id, node in self._store.items():
             data = node.get("data") if isinstance(node, dict) else None
@@ -103,6 +103,9 @@ class _FakeBatch:
 class _FakeTransaction:
     def set(self, ref, payload, merge=False):
         ref.set(payload, merge=merge)
+
+    def delete(self, ref):
+        ref.delete()
 
 
 class _FakeClient:

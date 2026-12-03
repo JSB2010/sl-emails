@@ -45,67 +45,14 @@ def _headers(access_token: str) -> dict[str, str]:
     }
 
 
-def _patch_document(*, document_name: str, payload: dict[str, Any], access_token: str) -> None:
-    params = [("updateMask.fieldPaths", key) for key in payload.keys()]
-    response = requests.patch(
-        f"https://firestore.googleapis.com/v1/{document_name}",
-        headers=_headers(access_token),
-        params=params,
-        json={
-            "name": document_name,
-            "fields": {key: _to_firestore_value(value) for key, value in payload.items()},
-        },
-        timeout=30,
-    )
-    if not response.ok:
-        raise RuntimeError(f"Firestore draft upsert failed ({response.status_code}): {response.text}")
-    response.raise_for_status()
+def _create_document_write(name: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "update": {"name": name, "fields": {key: _to_firestore_value(value) for key, value in payload.items()}},
+        "currentDocument": {"exists": False},
+    }
 
 
-def _list_existing_event_ids(*, parent_document_name: str, access_token: str) -> set[str]:
-    event_ids: set[str] = set()
-    page_token = ""
-
-    while True:
-        params: dict[str, Any] = {"pageSize": 500}
-        if page_token:
-            params["pageToken"] = page_token
-
-        response = requests.get(
-            f"https://firestore.googleapis.com/v1/{parent_document_name}/{EVENTS_SUBCOLLECTION}",
-            headers=_headers(access_token),
-            params=params,
-            timeout=30,
-        )
-        if response.status_code == 404:
-            return event_ids
-        if not response.ok:
-            raise RuntimeError(f"Firestore event listing failed ({response.status_code}): {response.text}")
-
-        payload = response.json()
-        for document in payload.get("documents", []):
-            name = str(document.get("name", "")).strip()
-            if name:
-                event_ids.add(name.rsplit("/", 1)[-1])
-
-        page_token = str(payload.get("nextPageToken", "")).strip()
-        if not page_token:
-            return event_ids
-
-
-def _delete_document(*, document_name: str, access_token: str) -> None:
-    response = requests.delete(
-        f"https://firestore.googleapis.com/v1/{document_name}",
-        headers=_headers(access_token),
-        timeout=30,
-    )
-    if response.status_code == 404:
-        return
-    if not response.ok:
-        raise RuntimeError(f"Firestore draft delete failed ({response.status_code}): {response.text}")
-
-
-def upsert_week_draft(
+def create_week_draft(
     *,
     document: dict[str, Any],
     access_token: str,
@@ -122,28 +69,23 @@ def upsert_week_draft(
     week_payload = document.get("week") if isinstance(document.get("week"), dict) else {}
     events_payload = document.get("events") if isinstance(document.get("events"), list) else []
 
-    _patch_document(document_name=document_name, payload=week_payload, access_token=access_token)
-
-    existing_event_ids = _list_existing_event_ids(parent_document_name=document_name, access_token=access_token)
-    incoming_event_ids = set()
+    writes = [_create_document_write(document_name, week_payload)]
     for event in events_payload:
         event_id = str(event.get("id", "")).strip()
         if not event_id:
-            continue
-        incoming_event_ids.add(event_id)
-        _patch_document(
-            document_name=f"{document_name}/{EVENTS_SUBCOLLECTION}/{event_id}",
-            payload=event,
-            access_token=access_token,
-        )
+            raise ValueError("Imported event is missing its ID")
+        writes.append(_create_document_write(f"{document_name}/{EVENTS_SUBCOLLECTION}/{event_id}", event))
 
-    for stale_event_id in existing_event_ids - incoming_event_ids:
-        _delete_document(
-            document_name=f"{document_name}/{EVENTS_SUBCOLLECTION}/{stale_event_id}",
-            access_token=access_token,
-        )
-
+    response = requests.post(
+        f"https://firestore.googleapis.com/v1/projects/{project_id}/databases/{database_id}/documents:commit",
+        headers=_headers(access_token),
+        json={"writes": writes},
+        timeout=30,
+    )
+    if response.status_code in {409, 412}:
+        raise RuntimeError("A draft or event already exists. Use the dashboard to refresh the draft.")
+    response.raise_for_status()
     return document_name
 
 
-__all__ = ["DEFAULT_HEADING", "build_week_draft_document", "upsert_week_draft"]
+__all__ = ["DEFAULT_HEADING", "build_week_draft_document", "create_week_draft"]

@@ -8,8 +8,9 @@ import re
 import sys
 from typing import Dict, List
 
-from sl_emails.config import SIGNAGE_OUTPUT_HTML
+from sl_emails.config import SIGNAGE_OUTPUT_HTML, SIGNAGE_REFRESH_SECONDS
 from sl_emails.domain.dates import iso_to_date
+from sl_emails.domain.weekly import athletics_status
 from sl_emails.domain.email_presets import (
     ARTS_CONFIG,
     DEFAULT_ARTS_CONFIG,
@@ -766,7 +767,11 @@ def event_summary(event: PosterEvent) -> str:
 
 def event_detail(event: PosterEvent) -> str:
     if event.source == "athletics":
-        return event.location or "Location TBA"
+        location = event.location or "Location TBA"
+        if event.end_date and event.end_date > event.date:
+            end = iso_to_date(event.end_date)
+            return f"{location} · Through {end:%b} {end.day}"
+        return location
     return event.location or "On Campus"
 
 
@@ -858,6 +863,8 @@ def event_card_html(event: PosterEvent, *, density: str) -> str:
         else ""
     )
     audience = audience_label(event.audiences)
+    status = athletics_status(event.metadata.get("source_status")) if event.source == "athletics" else ""
+    event_time = "TBA" if status else (event.time or "TBA")
     meta_pills: list[str] = []
     if audience and audience != "All School":
         meta_pills.append(f'<span class="event-meta-pill">{escape(audience)}</span>')
@@ -889,7 +896,7 @@ def event_card_html(event: PosterEvent, *, density: str) -> str:
           {footer_meta_html}
           <div class="event-card__time">
             <span class="event-card__time-label">Start</span>
-            <span class="event-card__time-value">{escape(event.time or "TBA")}</span>
+            <span class="event-card__time-value">{escape(event_time)}</span>
           </div>
         </div>
       </div>
@@ -957,6 +964,8 @@ def event_display_config(event: PosterEvent) -> Dict[str, str]:
 def event_badge_style(event: PosterEvent) -> Dict[str, str]:
     badge = (event.badge or "").strip().upper()
     if event.source == "athletics":
+        if status := athletics_status(event.metadata.get("source_status")):
+            return {"background": "#fee2e2", "color": "#991b1b", "text": status}
         if badge == "AWAY" or not event.is_home:
             return {
                 "background": "#fef3c7",
@@ -984,7 +993,9 @@ def _coerce_display_date(target_date: date | datetime | str | None) -> datetime:
     return datetime.combine(target_date, datetime.min.time())
 
 
-def generate_signage_html(events: List[PosterEvent], target_date: date | datetime | str | None = None) -> str:
+def generate_signage_html(
+    events: List[PosterEvent], target_date: date | datetime | str | None = None, *, auto_refresh: bool = False
+) -> str:
     """Generate the complete HTML for digital signage
 
     Args:
@@ -997,12 +1008,14 @@ def generate_signage_html(events: List[PosterEvent], target_date: date | datetim
     logo_url = KDS_PRIMARY_LOGO_URL
     board_density = str(layout_plan(len(events)).get("density", "dense")) if events else "spotlight"
     content_html = events_layout_html(events)
+    refresh_tag = f'<meta http-equiv="refresh" content="{SIGNAGE_REFRESH_SECONDS}">' if auto_refresh else ""
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {refresh_tag}
     <title>Kent Denver Events - {date_display}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

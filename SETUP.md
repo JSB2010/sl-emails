@@ -29,7 +29,11 @@ Automation flow:
 4. At 1:00 PM MT, if that day's scheduled week has events but is not approved, admins get a reminder.
 5. Apps Script attempts scheduled sends every day at 4:00 PM MT. If a scheduled week was skipped because it was not approved, admins get an email saying so.
 
-Signage reads the school’s public team iCal feeds. When Kent Denver adds or removes teams, update `TEAM_IDS` in `src/sl_emails/ingest/athletics_ical.py` from the Athletics RSS Feeds control on the school’s Schedules & Scores page. A failed team feed stops the refresh and preserves the existing snapshot.
+Signage and weekly drafts read the school’s public team iCal feeds. The weekly catalog check compares `TEAM_IDS` in `src/sl_emails/ingest/athletics_ical.py` with the Athletics RSS Feeds control on the school’s Schedules & Scores page. Run `PYTHONPATH=src python scripts/check_athletics_catalog.py` to verify roster changes. The reader also includes date-scoped corrections for the tournament names and end dates that were verified on the schedule but omitted from the feeds.
+
+A failed team feed stops the refresh and preserves the existing snapshot. If a successful feed unexpectedly drops games from a saved day, independently verify the removals before using the protected signage refresh endpoint with `{"confirm_missing": true}`. Direct CLI publishing creates new weekly drafts in one Firestore commit. Use the dashboard to refresh an existing draft.
+
+`/healthz/automation` checks for the current Denver day’s scheduled signage write after 1:30 a.m. and the Sunday draft run after 9:30 a.m. A saved board or precreated draft alone cannot satisfy the check. GitHub Actions records late runs, and `scripts/configure_automation_monitor.py` provisions an uptime check and incident policy in Cloud Monitoring. The deploy workflow independently checks live sources and both audience renders without creating a draft or sending email.
 
 ## GitHub Deploy Inputs
 

@@ -23,6 +23,8 @@ class SignageEventRecord:
     opponent: str = ""
     is_home: bool = True
     metadata: dict[str, Any] = field(default_factory=dict)
+    source_id: str = ""
+    end_date: str = ""
 
     @classmethod
     def from_poster_event(cls, event: PosterEvent) -> "SignageEventRecord":
@@ -42,6 +44,8 @@ class SignageEventRecord:
             opponent=event.opponent,
             is_home=event.is_home,
             metadata=dict(event.metadata),
+            source_id=event.source_id,
+            end_date=event.end_date,
         )
 
     @classmethod
@@ -66,6 +70,8 @@ class SignageEventRecord:
             "opponent": self.opponent,
             "is_home": self.is_home,
             "metadata": dict(self.metadata),
+            "source_id": self.source_id,
+            "end_date": self.end_date,
         }
 
     def to_poster_event(self) -> PosterEvent:

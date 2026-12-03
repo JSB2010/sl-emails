@@ -18,14 +18,20 @@ from .weekly_store import merge_metadata
 
 
 SIGNAGE_DAYS_COLLECTION = "signageDays"
+_ANY_SNAPSHOT = object()
 
 
 class SignageStore(Protocol):
     def get_day(self, day_id: str) -> SignageDayRecord | None: ...
 
-    def save_day(self, day_id: str, payload: dict[str, Any]) -> SignageDayRecord: ...
+    def save_day(self, day_id: str, payload: dict[str, Any], *, expected: Any = _ANY_SNAPSHOT) -> SignageDayRecord: ...
 
     def update_day_metadata(self, day_id: str, metadata: dict[str, Any]) -> SignageDayRecord: ...
+
+
+def assert_current_snapshot(existing: SignageDayRecord | None, expected: Any) -> None:
+    if expected is not _ANY_SNAPSHOT and existing != expected:
+        raise RuntimeError("The signage snapshot changed during the refresh. Try refreshing again.")
 
 
 def normalize_signage_day_payload(
@@ -63,8 +69,9 @@ class MemorySignageStore:
             return None
         return SignageDayRecord.from_dict(day.to_dict())
 
-    def save_day(self, day_id: str, payload: dict[str, Any]) -> SignageDayRecord:
+    def save_day(self, day_id: str, payload: dict[str, Any], *, expected: Any = _ANY_SNAPSHOT) -> SignageDayRecord:
         existing = self._days.get(day_id)
+        assert_current_snapshot(existing, expected)
         day = normalize_signage_day_payload(day_id, payload, existing=existing)
         self._days[day_id] = day
         return self.get_day(day_id)  # type: ignore[return-value]
@@ -117,18 +124,29 @@ class FirestoreSignageStore:
     def _day_ref(self, day_id: str):
         return self._get_client().collection(self.collection_name).document(day_id)
 
-    def get_day(self, day_id: str) -> SignageDayRecord | None:
-        snapshot = self._day_ref(day_id).get()
+    def get_day(self, day_id: str, *, transaction: Any | None = None) -> SignageDayRecord | None:
+        ref = self._day_ref(day_id)
+        snapshot = ref.get(transaction=transaction) if transaction is not None else ref.get()
         if not snapshot.exists:
             return None
         payload = snapshot.to_dict() or {}
         payload.setdefault("date", day_id)
         return SignageDayRecord.from_dict(payload)
 
-    def save_day(self, day_id: str, payload: dict[str, Any]) -> SignageDayRecord:
-        existing = self.get_day(day_id)
-        day = normalize_signage_day_payload(day_id, payload, existing=existing)
-        self._day_ref(day_id).set(day.to_dict())
+    def save_day(self, day_id: str, payload: dict[str, Any], *, expected: Any = _ANY_SNAPSHOT) -> SignageDayRecord:
+        ref = self._day_ref(day_id)
+        if expected is _ANY_SNAPSHOT:
+            day = normalize_signage_day_payload(day_id, payload, existing=self.get_day(day_id))
+            ref.set(day.to_dict())
+        else:
+            @firestore.transactional
+            def apply(transaction: Any) -> None:
+                existing = self.get_day(day_id, transaction=transaction)
+                assert_current_snapshot(existing, expected)
+                day = normalize_signage_day_payload(day_id, payload, existing=existing)
+                transaction.set(ref, day.to_dict())
+
+            apply(self._get_client().transaction())
         return self.get_day(day_id)  # type: ignore[return-value]
 
     def update_day_metadata(self, day_id: str, metadata: dict[str, Any]) -> SignageDayRecord:

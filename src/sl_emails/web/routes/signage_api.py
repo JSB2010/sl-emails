@@ -37,8 +37,10 @@ def serialize_refresh_result(result: SignageRefreshResult) -> Any:
 @require_automation_key
 def refresh_day(day_id: str) -> Any:
     actor = actor_for_request()
+    payload = request.get_json(silent=True)
+    confirm_missing = isinstance(payload, dict) and payload.get("confirm_missing") is True
     try:
-        result = refresh_signage_day(get_signage_store(), day_id, actor=actor)
+        result = refresh_signage_day(get_signage_store(), day_id, actor=actor, confirm_missing=confirm_missing)
     except SignageSourceFetchError as exc:
         update_signage_metadata_safely(
             day_id,

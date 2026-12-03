@@ -12,10 +12,11 @@ from sl_emails.ingest import generate_games
 from sl_emails.services.admin_settings import normalize_automation_metadata
 from sl_emails.services.gemini_copy import GeminiCopyError, generate_week_copy
 from sl_emails.services.request_store import event_payload_for_request
+from sl_emails.domain.dates import utc_now_iso
 from sl_emails.services.weekly_ingest import WeeklyIngestResult, WeeklySourceFetchError, scheduled_ingest_week, source_refresh_week
 from sl_emails.services.weekly_outputs import build_weekly_email_outputs as render_weekly_email_outputs
 from sl_emails.services.weekly_outputs import renderable_events_for_audience
-from sl_emails.services.weekly_store import build_blank_week_payload
+from sl_emails.services.weekly_store import MemoryWeeklyEmailStore, WeeklyDraftConflict, build_blank_week_payload
 from sl_emails.web.request_protection import HONEYPOT_FIELD, RequestProtectionError, first_forwarded_ip
 
 from ..support import current_public_base_url, current_user_email, ensure_admin_settings, get_activity_store, get_emails_store, get_request_protector, get_request_store, json_error, require_automation_key, require_emails_admin, require_emails_operator, update_week_metadata_safely, write_activity
@@ -61,6 +62,8 @@ def update_week_status(week_id: str, patch: dict[str, Any]) -> Any:
 
 
 def value_error_status(exc: ValueError) -> int:
+    if isinstance(exc, WeeklyDraftConflict):
+        return 409
     message = str(exc).lower()
     if any(
         token in message
@@ -199,7 +202,7 @@ def source_refresh(week_id: str) -> Any:
         return json_error(str(exc), status=503, extra={"source_health": exc.source_health})
     except ValueError as exc:
         write_activity(event_type="source_refresh", status="failed", actor=actor, week_id=normalized_week_id, message=str(exc))
-        return json_error(str(exc), status=400)
+        return json_error(str(exc), status=value_error_status(exc))
     except RuntimeError as exc:
         write_activity(event_type="source_refresh", status="failed", actor=actor, week_id=normalized_week_id, message=str(exc))
         return json_error(str(exc), status=503)
@@ -671,6 +674,27 @@ def sender_output(week_id: str) -> Any:
     return jsonify({"ok": True, "week_id": normalized_week_id, "approved": True, "outputs": outputs, "sent": week.sent, "delivery": week.delivery})
 
 
+@blueprint.get("/automation/weeks/<week_id>/source-check")
+@require_automation_key
+def check_week_sources(week_id: str) -> Any:
+    try:
+        result = scheduled_ingest_week(MemoryWeeklyEmailStore(), canonical_week_id(week_id))
+        outputs = build_weekly_email_outputs(result.week)
+    except WeeklySourceFetchError as exc:
+        return json_error(str(exc), status=503, extra={"source_health": exc.source_health})
+    except ValueError as exc:
+        return json_error(str(exc), status=400)
+    response = jsonify({
+        "ok": True,
+        "week_id": result.week_id,
+        "source_summary": result.source_summary,
+        "source_health": result.source_health,
+        "audience_occurrences": {audience: payload["rendered_occurrence_count"] for audience, payload in outputs.items()},
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @blueprint.post("/automation/weeks/<week_id>/scheduled-ingest")
 @require_automation_key
 def scheduled_ingest(week_id: str) -> Any:
@@ -686,7 +710,7 @@ def scheduled_ingest(week_id: str) -> Any:
                     "action": result.action,
                     "reason": result.reason,
                     "actor": actor,
-                    "occurred_at": result.week.updated_at,
+                    "occurred_at": utc_now_iso(),
                     "source_summary": result.source_summary,
                     "source_health": result.source_health,
                 }

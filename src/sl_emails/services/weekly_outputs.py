@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from ..domain.dates import display_date, overlap_dates
+from ..domain.drive_times import saved_drive_minutes
 from ..domain.weekly import WeeklyDraftRecord, WeeklyEventRecord, athletics_status
 
 
@@ -48,6 +49,7 @@ def renderable_events_for_audience(
                         description=event.description,
                         link=event.link,
                         icon=event.icon,
+                        drive_minutes=saved_drive_minutes(event.metadata, event.location) if not event.is_home else None,
                     )
                 )
             else:

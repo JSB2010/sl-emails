@@ -5,10 +5,12 @@ from typing import Any
 
 from sl_emails.ingest.athletics_ical import fetch_athletics_calendars
 from sl_emails.ingest.generate_games import fetch_arts_events, is_varsity_game
+from sl_emails.services.drive_times import fetch_drive_times, refresh_drive_time_metadata
 from sl_emails.services.event_shapes import PosterEvent, SourceFetchStatus, WeekEventsFetchResult, fetch_week_events
 
 from ..domain.dates import iso_to_date, utc_now_iso
 from ..domain.signage import SignageEventRecord
+from ..domain.weekly import athletics_status
 from .signage_store import SignageStore
 
 
@@ -100,6 +102,22 @@ def refresh_signage_day(
     reason = "created_from_sources" if existing is None else "replaced_existing_snapshot"
     timestamp = utc_now_iso()
     summary = signage_source_summary(events)
+    away_games = [
+        event for event in events
+        if event.source == "athletics" and (event.badge == "AWAY" or not event.is_home)
+        and not athletics_status(event.metadata.get("source_status"))
+    ]
+    estimates = fetch_drive_times(event.location for event in away_games)
+    previous_times = {
+        event.source_id: event.metadata["drive_time"]
+        for event in (existing.events if existing else [])
+        if event.source_id and "drive_time" in event.metadata
+    }
+    for event in away_games:
+        metadata = {**event.metadata}
+        if event.source_id in previous_times:
+            metadata["drive_time"] = previous_times[event.source_id]
+        event.metadata = refresh_drive_time_metadata(metadata, event.location, estimates)
     day = store.save_day(
         day_id,
         {

@@ -46,7 +46,10 @@ def main() -> None:
     if (not result.get("ok") or set(result.get("audience_occurrences", {})) != {"middle-school", "upper-school"}
             or {source["source"] for source in result.get("source_health", []) if source["ok"]} != {"athletics", "arts"}):
         raise SystemExit("The production source check did not verify both sources and audiences.")
-    print(json.dumps({"week_id": result["week_id"], "sources": result["source_summary"], "audiences": result["audience_occurrences"]}))
+    print(json.dumps({
+        "week_id": result["week_id"], "sources": result["source_summary"], "audiences": result["audience_occurrences"],
+        "events_with_drive_times": result.get("events_with_drive_times", 0),
+    }))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@ from datetime import datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from google.api_core.exceptions import ServiceUnavailable
+
 from sl_emails.services import signage_ingest
 from sl_emails.services.activity_log import MemoryActivityLogStore
 from sl_emails.services.admin_settings import MemoryAdminSettingsStore
@@ -192,13 +194,19 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(response.headers.get("Cache-Control"), "no-store, max-age=0")
 
     @patch.object(web_support, "today_in_timezone")
-    def test_signage_route_does_not_cache_missing_snapshot(self, mock_today):
+    def test_signage_route_retries_missing_snapshot_and_recovers(self, mock_today):
         mock_today.return_value = weekly_ingest.iso_to_date("2026-04-03")
         response = self.client.get("/signage")
 
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.get_data(as_text=True), "Signage snapshot not found.")
+        self.assertIn('http-equiv="refresh" content="120"', response.get_data(as_text=True))
         self.assertEqual(response.headers.get("Cache-Control"), "no-store, max-age=0")
+
+        signage_store = self.client.application.config["SIGNAGE_STORE"]
+        signage_store.save_day("2026-04-03", {"events": []})
+        recovered = self.client.get("/signage")
+        self.assertEqual(recovered.status_code, 200)
+        self.assertIn("Friday, April 03, 2026", recovered.get_data(as_text=True))
 
     @patch.object(web_support, "today_in_timezone")
     @patch.object(web_support, "_signage_now")
@@ -221,7 +229,7 @@ class AppApiTests(unittest.TestCase):
         response = self.client.get("/signage")
 
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.get_data(as_text=True), "Signage snapshot not found.")
+        self.assertIn('http-equiv="refresh" content="120"', response.get_data(as_text=True))
         self.assertEqual(response.headers.get("Cache-Control"), "no-store, max-age=0")
 
     @patch.object(web_support, "today_in_timezone")
@@ -230,11 +238,11 @@ class AppApiTests(unittest.TestCase):
         mock_today.return_value = weekly_ingest.iso_to_date("2026-04-03")
         mock_now.return_value = datetime(2026, 4, 3, 0, 15, tzinfo=ZoneInfo("America/Denver"))
         signage_store = self.client.application.config["SIGNAGE_STORE"]
-        with patch.object(signage_store, "get_day", side_effect=[None, RuntimeError("signage unavailable")]):
+        with patch.object(signage_store, "get_day", side_effect=[None, ServiceUnavailable("signage unavailable")]):
             response = self.client.get("/signage")
 
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.get_data(as_text=True), "signage unavailable")
+        self.assertIn('http-equiv="refresh" content="120"', response.get_data(as_text=True))
         self.assertEqual(response.headers.get("Cache-Control"), "no-store, max-age=0")
 
     def test_root_returns_plain_text_ok(self):

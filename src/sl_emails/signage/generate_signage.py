@@ -69,7 +69,7 @@ body {
     height: 100%;
     background: #fff;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
 }
 
 .masthead {
@@ -301,9 +301,20 @@ body {
     line-height: 1.2;
 }
 
-.event-row__meta span + span::before {
+.event-row__meta span + span:not(.event-row__drive-time)::before {
     content: " · ";
     color: var(--muted-ink);
+}
+
+.event-row__drive-time {
+    display: inline-block;
+    padding: .12em .45em;
+    color: #173b65;
+    background: #eaf1fb;
+    border: 1px solid #a9bdd7;
+    border-radius: .24em;
+    font-weight: 700;
+    white-space: nowrap;
 }
 
 .event-row__mark {
@@ -333,17 +344,14 @@ body {
     line-height: 1.3;
 }
 
-.screen-footer {
-    margin: 0 76px;
-    padding: 23px 0 30px;
-    border-top: 2px solid var(--rule);
+.route-source {
+    margin-top: 20px;
     color: var(--muted-ink);
-    font-size: 25px;
-    font-weight: 600;
+    font-size: 22px;
     line-height: 1.2;
 }
 
-.screen-footer a {
+.route-source a {
     color: inherit;
 }
 """
@@ -555,7 +563,7 @@ def event_row_html(event: PosterEvent) -> str:
         mark_style = ' class="event-row__mark"' if status or not away else ""
         meta.append(f"<span{mark_style}>{mark}</span>")
         if (minutes := _signage_drive_minutes(event)) is not None:
-            meta.append(f"<span>{drive_time_text(minutes)}</span>")
+            meta.append(f'<span class="event-row__drive-time">{drive_time_text(minutes)}</span>')
     if category.casefold() != summary.casefold():
         meta.append(f"<span>{escape(category)}</span>")
     if audience and audience != "All School":
@@ -639,7 +647,7 @@ def generate_signage_html(
     totals_html = "" if waiting else event_totals_html(events)
     fit_script = FIT_SCHEDULE_SCRIPT if events and not waiting else ""
     drive_credits = (
-        f" · {DRIVE_TIME_ATTRIBUTION_HTML}"
+        f'<p class="route-source">{DRIVE_TIME_ATTRIBUTION_HTML}</p>'
         if not waiting and any(_signage_drive_minutes(event) is not None for event in events)
         else ""
     )
@@ -677,13 +685,13 @@ def generate_signage_html(
                         <span class="board-date__month">{date_month}</span>
                     </time>
                     {totals_html}
+                    {drive_credits}
                 </div>
                 <div class="schedule">
                     {events_layout_html(events, waiting=waiting)}
                 </div>
             </main>
 
-            <footer class="screen-footer">Kent Denver Student Leadership Media{drive_credits}</footer>
         </div>
     </div>
     {fit_script}

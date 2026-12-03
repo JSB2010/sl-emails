@@ -8,7 +8,7 @@ from flask import Blueprint, jsonify, request
 
 from sl_emails.services.signage_ingest import SignageRefreshResult, SignageSourceFetchError, refresh_signage_day
 
-from ..support import get_signage_store, is_local_dev_or_testing, json_error, require_automation_key, update_signage_metadata_safely, write_activity
+from ..support import get_drive_time_cache, get_signage_store, is_local_dev_or_testing, json_error, require_automation_key, update_signage_metadata_safely, write_activity
 
 
 blueprint = Blueprint("signage_api", __name__, url_prefix="/api/signage")
@@ -40,7 +40,10 @@ def refresh_day(day_id: str) -> Any:
     payload = request.get_json(silent=True)
     confirm_missing = isinstance(payload, dict) and payload.get("confirm_missing") is True
     try:
-        result = refresh_signage_day(get_signage_store(), day_id, actor=actor, confirm_missing=confirm_missing)
+        result = refresh_signage_day(
+            get_signage_store(), day_id, actor=actor, confirm_missing=confirm_missing,
+            drive_time_cache=get_drive_time_cache(),
+        )
     except SignageSourceFetchError as exc:
         update_signage_metadata_safely(
             day_id,
@@ -84,7 +87,9 @@ def refresh_day_local(day_id: str) -> Any:
 
     actor = actor_for_request(default="local-dev")
     try:
-        result = refresh_signage_day(get_signage_store(), day_id, actor=actor)
+        result = refresh_signage_day(
+            get_signage_store(), day_id, actor=actor, drive_time_cache=get_drive_time_cache(),
+        )
     except SignageSourceFetchError as exc:
         update_signage_metadata_safely(
             day_id,

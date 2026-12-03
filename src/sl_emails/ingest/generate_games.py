@@ -2,7 +2,7 @@
 """
 Kent Denver Events Email Generator
 
-Automatically scrapes the Kent Denver athletics website and arts events calendar to generate
+Reads Kent Denver's athletics and arts calendar subscriptions to generate
 professional weekly emails with advanced event prioritization, dynamic content variations,
 and responsive design.
 
@@ -37,8 +37,9 @@ from typing import List, Dict, Optional, Union
 import sys
 import os
 from icalendar import Calendar
+from zoneinfo import ZoneInfo
 
-from sl_emails.config import FirestoreDraftPublishConfig
+from sl_emails.config import FirestoreDraftPublishConfig, SIGNAGE_TIMEZONE
 from sl_emails.domain.email_presets import (
     ARTS_CONFIG,
     DEFAULT_ARTS_CONFIG,
@@ -51,8 +52,8 @@ from sl_emails.domain.email_presets import (
     SPORT_CONFIG,
 )
 from sl_emails.domain.iconography import icon_public_url, normalize_icon_key
-from sl_emails.domain.weekly import ARTS_NOTICE_PATTERN
-from .firestore_drafts import build_week_draft_document, upsert_week_draft
+from sl_emails.domain.weekly import ARTS_NOTICE_PATTERN, athletics_status
+from .firestore_drafts import build_week_draft_document, create_week_draft
 
 ATHLETICS_SCHEDULE_URL = "https://www.kentdenver.org/athletics-wellness/schedules-and-scores"
 ATHLETICS_CALENDAR_URL = "https://www.kentdenver.org/about-kent-denver/school-calendar"
@@ -632,13 +633,15 @@ def ical_source_id(component) -> str:
     return f"arts:{uid}#{recurrence_value.isoformat()}" if recurrence_value is not None else f"arts:{uid}"
 
 
-def ical_end_date(component, start_value):
+def ical_end_date(component, start_value, *, timezone=None):
     """Last calendar day an iCal event covers. DTEND is exclusive for all-day events."""
     start_day = start_value.date() if isinstance(start_value, datetime) else start_value
     end_value = getattr(component.get('dtend'), 'dt', None)
     if end_value is None:
         return start_day
     if isinstance(end_value, datetime):
+        if timezone is not None and end_value.tzinfo is not None:
+            end_value = end_value.astimezone(timezone)
         end_day = end_value.date()
         if end_value.time() == datetime.min.time() and end_day > start_day:
             end_day -= timedelta(days=1)  # ends at midnight, so the previous day is the last one
@@ -664,49 +667,39 @@ def fetch_arts_events(start_date: str, end_date: str) -> List[Event]:
 
         start_dt = datetime.strptime(start_date, '%Y-%m-%d').date()
         end_dt = datetime.strptime(end_date, '%Y-%m-%d').date()
+        denver = ZoneInfo(SIGNAGE_TIMEZONE)
 
         for component in cal.walk():
-            if component.name == "VEVENT":
-                try:
-                    # Extract event details
-                    summary = str(component.get('summary', 'Untitled Event'))
-                    location = str(component.get('location', 'TBA'))
-
-                    # Handle date/time
-                    dtstart = component.get('dtstart')
-                    if dtstart:
-                        event_dt = dtstart.dt
-
-                        # Handle both date and datetime objects
-                        if isinstance(event_dt, datetime):
-                            event_date = event_dt.date()
-                            event_time = event_dt.strftime('%I:%M %p').lstrip('0')
-                        else:
-                            event_date = event_dt
-                            event_time = 'All Day'
-
-                        # Check if event is in our date range
-                        if start_dt <= event_date <= end_dt:
-                            # Format date to match Game format
-                            date_str = event_date.strftime('%b %d %Y')
-
-                            # Determine category
-                            category = extract_arts_category(summary)
-
-                            event = Event(
-                                title=summary,
-                                date=date_str,
-                                time=event_time,
-                                location=location,
-                                category=category
-                            )
-                            event.source_id = ical_source_id(component)
-                            event.end_date = ical_end_date(component, event_dt).strftime('%b %d %Y')
-                            events.append(event)
-
-                except Exception as e:
-                    print(f"Error parsing arts event: {e}")
+            if component.name != "VEVENT":
+                continue
+            try:
+                event_dt = getattr(component.get('dtstart'), 'dt', None)
+                if not isinstance(event_dt, date):
+                    raise ValueError("event start is missing or invalid")
+                if isinstance(event_dt, datetime):
+                    if event_dt.tzinfo is not None:
+                        event_dt = event_dt.astimezone(denver)
+                    event_date = event_dt.date()
+                    event_time = event_dt.strftime('%I:%M %p').lstrip('0')
+                else:
+                    event_date = event_dt
+                    event_time = 'All Day'
+                if not start_dt <= event_date <= end_dt:
                     continue
+
+                summary = str(component.get('summary', 'Untitled Event'))
+                event = Event(
+                    title=summary,
+                    date=event_date.strftime('%b %d %Y'),
+                    time=event_time,
+                    location=str(component.get('location', 'TBA')),
+                    category=extract_arts_category(summary),
+                )
+                event.source_id = ical_source_id(component)
+                event.end_date = ical_end_date(component, event_dt, timezone=denver).strftime('%b %d %Y')
+                events.append(event)
+            except (KeyError, TypeError, ValueError) as error:
+                raise RuntimeError(f"Arts calendar event could not be parsed: {error}") from error
 
         return events
 
@@ -862,6 +855,7 @@ def get_missing_weekdays(games_by_date: Dict[str, List[Game]], start_date: str, 
     return missing_weekdays
 
 def main():
+    from .athletics_ical import fetch_athletics_calendars
     parser = argparse.ArgumentParser(
         description='Generate Kent Denver weekly games emails',
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -938,8 +932,8 @@ Examples:
 
     print(f"🏈 Generating events emails for {date_source}: {start_date} to {end_date}")
 
-    print("🔍 Scraping games from Kent Denver athletics website...")
-    games = scrape_athletics_schedule(start_date, end_date)
+    print("🔍 Reading Kent Denver athletics team calendars...")
+    games = fetch_athletics_calendars(start_date, end_date)
     print(f"✅ Found {len(games)} sports games")
 
     print("🎭 Fetching arts events from Kent Denver calendar...")
@@ -960,7 +954,8 @@ Examples:
     print(f"✅ Total: {len(all_events)} events (games + arts)")
 
     # Separate events by school level
-    middle_school_events, upper_school_events = separate_games_by_school(all_events)
+    printable_events = [event for event in all_events if not athletics_status(getattr(event, "source_status", ""))]
+    middle_school_events, upper_school_events = separate_games_by_school(printable_events)
 
     print(f"📚 Middle School: {len(middle_school_events)} events")
     print(f"🎓 Upper School: {len(upper_school_events)} events")
@@ -995,14 +990,14 @@ Examples:
             is_middle_school_game=is_middle_school_game,
             is_varsity_game=is_varsity_game,
         )
-        document_path = upsert_week_draft(
+        document_path = create_week_draft(
             document=draft_document,
             access_token=firestore_publish_config.access_token,
             project_id=firestore_publish_config.project_id,
             database_id=firestore_publish_config.database_id,
             collection=firestore_publish_config.collection_name,
         )
-        print(f"✅ Firestore draft upserted: {document_path}")
+        print(f"✅ Firestore draft created: {document_path}")
         print(f"🔥 Draft ready for review: {draft_document['weekKey']}")
         print(f"DRAFT_WEEK_KEY={draft_document['weekKey']}")
         print(f"DRAFT_DOCUMENT_PATH={document_path}")

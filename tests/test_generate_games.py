@@ -327,12 +327,19 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         broken_component = _FakeComponent(summary=ValueError("bad component"))
         with (
             patch("sl_emails.ingest.generate_games.requests.get", return_value=arts_response),
-            patch("sl_emails.ingest.generate_games.Calendar.from_ical", return_value=_FakeCalendar([datetime_component, date_component, broken_component])),
+            patch("sl_emails.ingest.generate_games.Calendar.from_ical", return_value=_FakeCalendar([datetime_component, date_component])),
         ):
             arts_events = generate_games.fetch_arts_events("2026-03-16", "2026-03-20")
         self.assertEqual([event.title for event in arts_events], ["Spring Concert", "Community Advisory"])
         self.assertEqual(arts_events[0].time, "7:00 PM")
         self.assertEqual(arts_events[1].time, "All Day")
+
+        with (
+            patch("sl_emails.ingest.generate_games.requests.get", return_value=arts_response),
+            patch("sl_emails.ingest.generate_games.Calendar.from_ical", return_value=_FakeCalendar([datetime_component, broken_component])),
+            self.assertRaisesRegex(RuntimeError, "Arts calendar event could not be parsed"),
+        ):
+            generate_games.fetch_arts_events("2026-03-16", "2026-03-20")
 
         with patch("sl_emails.ingest.generate_games.requests.get", side_effect=generate_games.requests.RequestException("ical down")):
             with self.assertRaises(RuntimeError):
@@ -616,7 +623,7 @@ class AthleticsLoadMoreTests(unittest.TestCase):
             output_dir = Path(tempdir) / "emails"
             middle_school_game = generate_games.Game("Middle School Soccer", "Front Range", "Mar 18 2026", "4:00 PM", "Main Field", True, "soccer")
             with (
-                patch("sl_emails.ingest.generate_games.scrape_athletics_schedule", return_value=[game, middle_school_game]),
+                patch("sl_emails.ingest.athletics_ical.fetch_athletics_calendars", return_value=[game, middle_school_game]),
                 patch("sl_emails.ingest.generate_games.fetch_arts_events", return_value=[event]),
                 patch(
                     "sl_emails.ingest.generate_games.generate_html_email",
@@ -642,7 +649,7 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         with TemporaryDirectory() as tempdir:
             no_events_dir = Path(tempdir) / "no-events"
             with (
-                patch("sl_emails.ingest.generate_games.scrape_athletics_schedule", return_value=[]),
+                patch("sl_emails.ingest.athletics_ical.fetch_athletics_calendars", return_value=[]),
                 patch("sl_emails.ingest.generate_games.fetch_arts_events", return_value=[]),
                 patch(
                     "sys.argv",
@@ -666,7 +673,7 @@ class AthleticsLoadMoreTests(unittest.TestCase):
         with TemporaryDirectory() as tempdir:
             target_dir = Path(tempdir) / "mar16"
             with (
-                patch("sl_emails.ingest.generate_games.scrape_athletics_schedule", return_value=[]),
+                patch("sl_emails.ingest.athletics_ical.fetch_athletics_calendars", return_value=[]),
                 patch("sl_emails.ingest.generate_games.fetch_arts_events", return_value=[]),
                 patch("sys.argv", ["generate_games.py", "--start-date", "2026-03-16", "--end-date", "2026-03-20", "--output-dir", str(target_dir)]),
             ):

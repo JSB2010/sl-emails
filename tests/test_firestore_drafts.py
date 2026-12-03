@@ -118,98 +118,23 @@ class FirestoreDraftTests(unittest.TestCase):
         self.assertEqual(week.events[1].kind, "event")
         self.assertFalse(week.approval["approved"])
 
-    @patch("sl_emails.ingest.firestore_drafts.requests.delete")
-    @patch("sl_emails.ingest.firestore_drafts.requests.get")
-    @patch("sl_emails.ingest.firestore_drafts.requests.patch")
-    def test_upsert_week_draft_patches_week_and_event_documents(self, mock_patch, mock_get, mock_delete):
-        mock_response = Mock()
-        mock_response.ok = True
-        mock_response.status_code = 200
-        mock_response.text = ""
-        mock_response.raise_for_status.return_value = None
-        mock_patch.return_value = mock_response
-
-        mock_get_response = Mock()
-        mock_get_response.ok = True
-        mock_get_response.status_code = 200
-        mock_get_response.text = ""
-        mock_get_response.json.return_value = {
-            "documents": [
-                {"name": "projects/kent-denver-project/databases/(default)/documents/emailWeeks/2026-03-09/events/current-event"},
-                {"name": "projects/kent-denver-project/databases/(default)/documents/emailWeeks/2026-03-09/events/stale-event"},
-            ]
-        }
-        mock_get.return_value = mock_get_response
-
-        mock_delete_response = Mock()
-        mock_delete_response.ok = True
-        mock_delete_response.status_code = 200
-        mock_delete_response.text = ""
-        mock_delete.return_value = mock_delete_response
-
-        document = {
-            "weekKey": "2026-03-09",
-            "week": {
-                "start_date": "2026-03-09",
-                "end_date": "2026-03-15",
-                "heading": "This Week at Kent Denver",
-                "status": "draft",
-                "approval": {"approved": False, "approved_at": "", "approved_by": ""},
-                "sent": {"sent": False, "sent_at": "", "sent_by": "", "sending": False, "sending_at": "", "sending_by": ""},
-                "notes": "",
-                "delivery": {"mode": "default", "send_on": "2026-03-08", "send_time": "16:00", "updated_at": "", "updated_by": ""},
-                "copy_overrides": {"hero_text": "", "intro_title": "", "intro_text": "", "spotlight_label": "", "schedule_label": "", "also_on_schedule_label": "", "empty_day_template": "", "cta_eyebrow": "", "cta_title": "", "cta_text": ""},
-            },
-            "events": [
-                {
-                    "id": "current-event",
-                    "title": "Middle School Volleyball",
-                    "start_date": "2026-03-10",
-                    "end_date": "2026-03-10",
-                    "time_text": "4:00 PM",
-                    "location": "Kent Denver Gym",
-                    "category": "Volleyball",
-                    "source": "athletics",
-                    "audiences": ["middle-school"],
-                    "kind": "game",
-                    "subtitle": "vs. Front Range",
-                    "description": "",
-                    "link": "",
-                    "badge": "HOME",
-                    "priority": 4,
-                    "accent": "#0066ff",
-                    "source_id": "current-event",
-                    "status": "active",
-                    "team": "Middle School Volleyball",
-                    "opponent": "Front Range",
-                    "is_home": True,
-                    "metadata": {"school_bucket": "middle_school"},
-                    "created_at": "2026-03-01T12:00:00Z",
-                    "updated_at": "2026-03-01T12:00:00Z",
-                }
-            ],
-        }
-
-        document_name = ingest_firestore_drafts.upsert_week_draft(
-            document=document,
-            access_token="token-123",
-            project_id="kent-denver-project",
+    @patch("sl_emails.ingest.firestore_drafts.requests.post")
+    def test_publish_creates_draft_and_events_in_one_commit(self, post):
+        post.return_value.status_code = 200
+        document = {"weekKey": "2026-03-09", "week": {"status": "draft"}, "events": [{"id": "game"}]}
+        name = ingest_firestore_drafts.create_week_draft(
+            document=document, access_token="local-test", project_id="test-project"
         )
-
-        self.assertEqual(
-            document_name,
-            "projects/kent-denver-project/databases/(default)/documents/emailWeeks/2026-03-09",
-        )
-        self.assertEqual(mock_patch.call_count, 2)
-        week_patch_kwargs = mock_patch.call_args_list[0].kwargs
-        event_patch_kwargs = mock_patch.call_args_list[1].kwargs
-        self.assertEqual(week_patch_kwargs["headers"]["Authorization"], "Bearer token-123")
-        self.assertIn(("updateMask.fieldPaths", "start_date"), week_patch_kwargs["params"])
-        self.assertTrue(event_patch_kwargs["json"]["name"].endswith("/events/current-event"))
-        self.assertIn(("updateMask.fieldPaths", "audiences"), event_patch_kwargs["params"])
-        mock_get.assert_called_once()
-        mock_delete.assert_called_once()
-        self.assertTrue(mock_delete.call_args.args[0].endswith("/events/stale-event"))
+        post.assert_called_once()
+        writes = post.call_args.kwargs["json"]["writes"]
+        self.assertTrue(post.call_args.args[0].endswith("/documents:commit"))
+        self.assertEqual([w["update"]["name"] for w in writes], [name, f"{name}/events/game"])
+        self.assertEqual([w["currentDocument"] for w in writes], [{"exists": False}, {"exists": False}])
+        post.return_value.status_code = 409
+        with self.assertRaisesRegex(RuntimeError, "already exists"):
+            ingest_firestore_drafts.create_week_draft(
+                document=document, access_token="local-test", project_id="test-project"
+            )
 
 
 if __name__ == "__main__":

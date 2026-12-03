@@ -6,7 +6,8 @@ from typing import Any
 
 from sl_emails.domain.dates import iso_to_date, utc_now_iso, week_end_for
 from sl_emails.domain.weekly import WeeklyDraftRecord, WeeklyEventRecord, default_audience_copy_overrides, default_copy_overrides, default_delivery_state
-from sl_emails.ingest.generate_games import fetch_arts_events, is_varsity_game, scrape_athletics_schedule
+from sl_emails.ingest.athletics_ical import fetch_athletics_calendars
+from sl_emails.ingest.generate_games import fetch_arts_events, is_varsity_game
 from sl_emails.services.event_shapes import (
     SourceFetchStatus,
     WeekEventsFetchResult,
@@ -15,7 +16,7 @@ from sl_emails.services.event_shapes import (
     fetch_week_events,
     poster_event_to_weekly_event_payload,
 )
-from sl_emails.services.weekly_store import WeeklyEmailStore
+from sl_emails.services.weekly_store import WeeklyDraftConflict, WeeklyEmailStore, assert_week_editable
 
 
 SOURCE_FEEDS = ("athletics", "arts")
@@ -105,7 +106,7 @@ def _fetch_source_events(week_id: str) -> tuple[list[dict[str, Any]], dict[str, 
     fetch_result = _coerce_fetch_result(fetch_week_events(
         start_date,
         end_date,
-        scrape_athletics_schedule=scrape_athletics_schedule,
+        scrape_athletics_schedule=fetch_athletics_calendars,
         fetch_arts_events=fetch_arts_events,
         is_varsity_game=is_varsity_game,
     ))
@@ -445,6 +446,7 @@ def scheduled_ingest_week(store: WeeklyEmailStore, week_id: str) -> WeeklyIngest
 
 def source_refresh_week(store: WeeklyEmailStore, week_id: str) -> WeeklyIngestResult:
     existing = store.get_week(week_id)
+    assert_week_editable(existing)
     heading = "This Week at Kent Denver"
     notes = ""
     subject_overrides: dict[str, str] = {}
@@ -463,7 +465,6 @@ def source_refresh_week(store: WeeklyEmailStore, week_id: str) -> WeeklyIngestRe
         copy_overrides_by_audience = {audience: dict(copy) for audience, copy in existing.copy_overrides_by_audience.items()}
         action = "refreshed"
         reason = "merged_source_events"
-        store.reset_week_send(week_id)
 
     payload, source_summary, source_health, changes = _build_source_payload(
         week_id=week_id,
@@ -475,7 +476,12 @@ def source_refresh_week(store: WeeklyEmailStore, week_id: str) -> WeeklyIngestRe
         copy_overrides_by_audience=copy_overrides_by_audience,
         existing=existing,
     )
-    week = store.save_week(week_id, payload)
+    if existing is None:
+        week = store.create_week_if_missing(week_id, payload)
+        if week is None:
+            raise WeeklyDraftConflict("The draft was created during the refresh. Reload it and try again.")
+    else:
+        week = store.save_week(week_id, payload, expected=existing)
     return WeeklyIngestResult(
         week_id=week_id,
         action=action,

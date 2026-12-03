@@ -92,7 +92,7 @@ class WebSupportTests(unittest.TestCase):
         with patch.object(web_support, "_seconds_until_next_signage_midnight", return_value=43200):
             self.assertEqual(
                 web_support._signage_cache_control(None, fallback_served=False),
-                "public, max-age=43200, s-maxage=43200",
+                "public, max-age=120, s-maxage=120",
             )
 
     def test_request_and_auth_helpers_use_request_context(self):

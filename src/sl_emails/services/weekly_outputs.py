@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 from ..domain.dates import display_date, overlap_dates
-from ..domain.weekly import WeeklyDraftRecord
+from ..domain.weekly import WeeklyDraftRecord, WeeklyEventRecord, athletics_status
 
 
 def copy_overrides_for_audience(week: WeeklyDraftRecord, audience: str) -> dict[str, str]:
@@ -15,6 +15,14 @@ def copy_overrides_for_audience(week: WeeklyDraftRecord, audience: str) -> dict[
     return overrides
 
 
+def visible_to_audience(event: WeeklyEventRecord, audience: str) -> bool:
+    return (
+        audience in event.audiences
+        and str(event.status or "active").strip().lower() not in {"hidden", "inactive", "archived"}
+        and not (event.source == "athletics" and athletics_status(event.metadata.get("source_status")))
+    )
+
+
 def renderable_events_for_audience(
     week: WeeklyDraftRecord,
     audience: str,
@@ -23,9 +31,7 @@ def renderable_events_for_audience(
 ) -> list[Any]:
     rendered: list[Any] = []
     for event in week.events:
-        if str(event.status or "active").strip().lower() in {"hidden", "inactive", "archived"}:
-            continue
-        if audience not in event.audiences:
+        if not visible_to_audience(event, audience):
             continue
         for current_date in overlap_dates(event.start_date, event.end_date, week.start_date, week.end_date):
             current_display_date = display_date(current_date)
@@ -116,11 +122,7 @@ def build_weekly_email_outputs(
             "subject": subject,
             "default_subject": default_subject,
             "html": html,
-            "source_event_count": sum(
-                1
-                for event in week.events
-                if audience in event.audiences and str(event.status or "active").strip().lower() not in {"hidden", "inactive", "archived"}
-            ),
+            "source_event_count": sum(visible_to_audience(event, audience) for event in week.events),
             "rendered_occurrence_count": len(renderable_events),
         }
     return outputs

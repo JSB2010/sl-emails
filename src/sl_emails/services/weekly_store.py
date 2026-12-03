@@ -46,7 +46,7 @@ class WeeklyEmailStore(Protocol):
 
     def create_week_if_missing(self, week_id: str, payload: dict[str, Any]) -> WeeklyDraftRecord | None: ...
 
-    def save_week(self, week_id: str, payload: dict[str, Any]) -> WeeklyDraftRecord: ...
+    def save_week(self, week_id: str, payload: dict[str, Any], *, expected: WeeklyDraftRecord | None = None) -> WeeklyDraftRecord: ...
 
     def add_event(self, week_id: str, payload: dict[str, Any]) -> WeeklyDraftRecord: ...
 
@@ -81,6 +81,15 @@ def assert_week_editable(existing: WeeklyDraftRecord | None) -> None:
         return
     if is_send_locked(existing.sent):
         raise ValueError("Week is locked for sending. Mark it unsent before editing the draft.")
+
+
+class WeeklyDraftConflict(ValueError):
+    """The draft changed while a source refresh was fetching events."""
+
+
+def assert_expected_week(existing: WeeklyDraftRecord | None, expected: WeeklyDraftRecord | None) -> None:
+    if expected is not None and (existing is None or existing.to_dict() != expected.to_dict()):
+        raise WeeklyDraftConflict("The draft changed during the refresh. Reload it and try again.")
 
 
 def normalize_event_payload(
@@ -274,10 +283,11 @@ class MemoryWeeklyEmailStore:
         self._weeks[canonical_week_id] = week
         return self.get_week(canonical_week_id)  # type: ignore[return-value]
 
-    def save_week(self, week_id: str, payload: dict[str, Any]) -> WeeklyDraftRecord:
+    def save_week(self, week_id: str, payload: dict[str, Any], *, expected: WeeklyDraftRecord | None = None) -> WeeklyDraftRecord:
         canonical_week_id = week_start_for(week_id)
         existing = self._weeks.get(canonical_week_id)
         assert_week_editable(existing)
+        assert_expected_week(existing, expected)
         week = normalize_week_payload(canonical_week_id, payload, existing=existing)
         self._weeks[canonical_week_id] = week
         return self.get_week(canonical_week_id)  # type: ignore[return-value]
@@ -414,14 +424,16 @@ class FirestoreWeeklyEmailStore:
             return week_ref.get()
         return week_ref.get(transaction=transaction)
 
-    def get_week(self, week_id: str) -> WeeklyDraftRecord | None:
+    def get_week(self, week_id: str, *, transaction: Any | None = None) -> WeeklyDraftRecord | None:
         canonical_week_id = week_start_for(week_id)
         week_ref = self._week_ref(canonical_week_id)
-        snapshot = self._week_snapshot(canonical_week_id)
+        snapshot = self._week_snapshot(canonical_week_id, transaction=transaction)
         if not snapshot.exists:
             return None
         data = snapshot.to_dict() or {}
-        events = [WeeklyEventRecord.from_dict(item.to_dict() or {}) for item in week_ref.collection(EVENTS_SUBCOLLECTION).stream()]
+        collection = week_ref.collection(EVENTS_SUBCOLLECTION)
+        event_docs = collection.stream(transaction=transaction) if transaction is not None else collection.stream()
+        events = [WeeklyEventRecord.from_dict(item.to_dict() or {}) for item in event_docs]
         events.sort(key=lambda event: (event.start_date, event.end_date, time_sort_key(event.time_text), event.title.lower()))
         return WeeklyDraftRecord(
             week_id=canonical_week_id,
@@ -456,21 +468,27 @@ class FirestoreWeeklyEmailStore:
             return None
         return self.get_week(canonical_week_id)  # type: ignore[return-value]
 
-    def save_week(self, week_id: str, payload: dict[str, Any]) -> WeeklyDraftRecord:
+    def save_week(self, week_id: str, payload: dict[str, Any], *, expected: WeeklyDraftRecord | None = None) -> WeeklyDraftRecord:
         canonical_week_id = week_start_for(week_id)
-        existing = self.get_week(canonical_week_id)
-        assert_week_editable(existing)
-        week = normalize_week_payload(canonical_week_id, payload, existing=existing)
         week_ref = self._week_ref(canonical_week_id)
-        current_ids = {item.id for item in (existing.events if existing else [])}
-        incoming_ids = {event.id for event in week.events}
-        batch = self._get_client().batch()
-        batch.set(week_ref, week.to_firestore())
-        for stale_id in current_ids - incoming_ids:
-            batch.delete(week_ref.collection(EVENTS_SUBCOLLECTION).document(stale_id))
-        for event in week.events:
-            batch.set(week_ref.collection(EVENTS_SUBCOLLECTION).document(event.id), event.to_firestore())
-        batch.commit()
+        transaction = self._get_client().transaction()
+
+        @firestore.transactional
+        def apply(transaction: Any) -> None:
+            existing = self.get_week(canonical_week_id, transaction=transaction)
+            assert_week_editable(existing)
+            assert_expected_week(existing, expected)
+            week = normalize_week_payload(canonical_week_id, payload, existing=existing)
+            current_ids = {item.id for item in (existing.events if existing else [])}
+            incoming_ids = {event.id for event in week.events}
+            events = week_ref.collection(EVENTS_SUBCOLLECTION)
+            transaction.set(week_ref, week.to_firestore())
+            for stale_id in current_ids - incoming_ids:
+                transaction.delete(events.document(stale_id))
+            for event in week.events:
+                transaction.set(events.document(event.id), event.to_firestore())
+
+        apply(transaction)
         return self.get_week(canonical_week_id)  # type: ignore[return-value]
 
     def add_event(self, week_id: str, payload: dict[str, Any]) -> WeeklyDraftRecord:

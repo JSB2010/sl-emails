@@ -7,6 +7,14 @@ from typing import Any
 from uuid import uuid4
 
 from .dates import default_send_date_for_week, iso_to_date, time_sort_key, week_end_for, week_start_for
+
+
+def athletics_status(value: object) -> str:
+    text = str(value or "").strip().casefold()
+    for prefix, label in (("cancel", "Canceled"), ("postpon", "Postponed"), ("delay", "Delayed")):
+        if text.startswith(prefix):
+            return label
+    return ""
 from .iconography import normalize_icon_key
 from .styling import SOURCE_ACCENTS
 

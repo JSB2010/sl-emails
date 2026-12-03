@@ -7,6 +7,7 @@ from requests.exceptions import ConnectionError
 from sl_emails.ingest import athletics_ical
 from sl_emails.services import signage_ingest
 from sl_emails.services.signage_store import MemorySignageStore
+from sl_emails.signage.generate_signage import event_card_html
 
 
 def team_calendar(title, *events):
@@ -69,3 +70,57 @@ class AthleticsCalendarTests(unittest.TestCase):
             signage_ingest.refresh_signage_day(store, "2026-12-02")
 
         self.assertEqual(store.get_day("2026-12-02"), existing)
+
+    @patch.object(athletics_ical, "TEAM_IDS", (151,))
+    @patch.object(athletics_ical.requests, "get")
+    def test_date_only_postponement_stays_visible_without_promoting_a_start_time(self, get):
+        title = "Boys' Basketball - Varsity"
+        get.return_value = team_calendar(title, (
+            "UID:19305332@www.kentdenver.org",
+            "DTSTART;VALUE=DATE:20261205",
+            f"SUMMARY:{title} vs. Roosevelt POSTPONED (Home)",
+        ))
+        with patch.object(signage_ingest, "fetch_arts_events", return_value=[]):
+            result = signage_ingest.refresh_signage_day(MemorySignageStore(), "2026-12-05")
+
+        event = result.day.poster_events()[0]
+        self.assertEqual(event.source_id, "athletics:19305332")
+        self.assertEqual(event.opponent, "Roosevelt")
+        self.assertEqual(event.time, "TBA")
+        self.assertTrue(event.is_home)
+        self.assertIn(">Postponed</span>", event_card_html(event, density="spotlight"))
+
+    @patch.object(athletics_ical, "TEAM_IDS", (151,))
+    @patch.object(athletics_ical.requests, "get")
+    def test_an_empty_feed_cannot_erase_a_verified_board_without_confirmation(self, get):
+        title = "Boys' Basketball - Varsity"
+        scheduled = team_calendar(title, (
+            "UID:19244759@www.kentdenver.org", "DTSTART:20261216T180000", f"SUMMARY:{title} vs. Monarch (Away)",
+        ))
+        empty = team_calendar(title)
+        get.side_effect = [scheduled, empty, empty]
+        store = MemorySignageStore()
+        with patch.object(signage_ingest, "fetch_arts_events", return_value=[]):
+            previous = signage_ingest.refresh_signage_day(store, "2026-12-17")
+            with self.assertRaisesRegex(signage_ingest.SignageSourceFetchError, "games disappeared"):
+                signage_ingest.refresh_signage_day(store, "2026-12-17")
+            self.assertEqual(store.get_day("2026-12-17"), previous.day)
+            confirmed = signage_ingest.refresh_signage_day(store, "2026-12-17", confirm_missing=True)
+        self.assertEqual(previous.day.events[0].end_date, "2026-12-17")
+        self.assertEqual(previous.day.events[0].time, "TBA")
+        self.assertEqual(confirmed.day.events, [])
+
+    @patch.object(athletics_ical, "sleep")
+    @patch.object(athletics_ical.requests, "get")
+    def test_bounded_retry_for_503_and_no_retry_for_forbidden(self, get, sleep):
+        unavailable = Response()
+        unavailable.status_code = 503
+        good = team_calendar("Boys' Basketball - Varsity")
+        get.side_effect = [unavailable, good]
+        self.assertIs(athletics_ical.get_team_response("https://example.test/feed.ics"), good)
+        sleep.assert_called_once_with(0.5)
+        get.reset_mock()
+        unavailable.status_code = 403
+        get.side_effect = [unavailable, good]
+        self.assertIs(athletics_ical.get_team_response("https://example.test/feed.ics"), unavailable)
+        get.assert_called_once()

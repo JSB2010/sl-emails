@@ -152,7 +152,8 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("Today's Events", response.get_data(as_text=True))
         self.assertIn("Varsity Soccer", response.get_data(as_text=True))
-        self.assertEqual(response.headers.get("Cache-Control"), "public, max-age=43200, s-maxage=43200")
+        self.assertIn('http-equiv="refresh" content="120"', response.get_data(as_text=True))
+        self.assertEqual(response.headers.get("Cache-Control"), "public, max-age=120, s-maxage=120")
 
     def test_signage_route_accepts_testing_date_override(self):
         response = self.client.get("/signage?date=2026-04-02")
@@ -161,6 +162,27 @@ class AppApiTests(unittest.TestCase):
         self.assertIn("Thursday, April 02, 2026", response.get_data(as_text=True))
         self.assertIn("Spring Play", response.get_data(as_text=True))
         self.assertEqual(response.headers.get("Cache-Control"), "no-store, max-age=0")
+
+    def test_automation_health_requires_a_fresh_midnight_write_and_sunday_draft(self):
+        app = self.client.application
+        signage_store = app.config["SIGNAGE_STORE"]
+        weekly_store = app.config["EMAILS_STORE"]
+        sunday = datetime(2026, 12, 6, 10, tzinfo=ZoneInfo("America/Denver"))
+        signage_store.save_day("2026-12-06", {"metadata": {"scheduled_refresh_at": "2026-12-06T02:00:00Z"}})
+        with patch("sl_emails.web.routes.signage._signage_now", return_value=sunday):
+            late = self.client.get("/healthz/automation")
+            self.assertEqual(late.status_code, 503)
+            self.assertEqual(late.get_json()["checks"], {"signage": "late", "sunday_draft": "late"})
+            self.assertEqual(late.headers["Cache-Control"], "no-store")
+            signage_store.update_day_metadata("2026-12-06", {"scheduled_refresh_at": "2026-12-06T07:38:00Z"})
+            weekly_store.save_week("2026-12-07", {"events": []})
+            self.assertEqual(self.client.get("/healthz/automation").get_json()["checks"]["sunday_draft"], "late")
+            weekly_store.update_week_metadata("2026-12-07", {"scheduled_ingest": {
+                "status": "success", "actor": "google-apps-script", "occurred_at": "2026-12-06T15:40:00Z",
+            }})
+            ready = self.client.get("/healthz/automation")
+        self.assertEqual(ready.status_code, 200)
+        self.assertEqual(ready.get_json()["checks"], {"signage": "ready", "sunday_draft": "ready"})
 
     def test_signage_route_rejects_invalid_testing_date_override(self):
         response = self.client.get("/signage?date=2026-04-31")
@@ -189,7 +211,7 @@ class AppApiTests(unittest.TestCase):
         self.assertIn("Today's Events", response.get_data(as_text=True))
         self.assertIn("Spring Play", response.get_data(as_text=True))
         self.assertIn("Thursday, April 02, 2026", response.get_data(as_text=True))
-        self.assertEqual(response.headers.get("Cache-Control"), "public, max-age=300, s-maxage=300")
+        self.assertEqual(response.headers.get("Cache-Control"), "public, max-age=120, s-maxage=120")
 
     @patch.object(web_support, "today_in_timezone")
     @patch.object(web_support, "_signage_now")
@@ -1006,6 +1028,51 @@ class AppApiTests(unittest.TestCase):
         self.assertEqual([event.title for event in week.events], ["Keep Me"])
         self.assertEqual(week.metadata["manual_refresh"]["status"], "failed")
 
+    def test_source_refresh_cannot_release_in_progress_or_completed_sends(self):
+        week_id = "2026-03-09"
+        store = self.client.application.config["EMAILS_STORE"]
+        store.save_week(week_id, {"events": []})
+        store.approve_week(week_id, "reviewer")
+        store.claim_week_send(week_id, "sender")
+
+        with patch.object(weekly_ingest, "fetch_week_events") as fetch:
+            for sent in (False, True):
+                if sent:
+                    store.mark_week_sent(week_id, "sender")
+                before = store.get_week(week_id)
+                response = self.client.post(f"/api/emails/weeks/{week_id}/source-refresh")
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(store.get_week(week_id).sent, before.sent)
+            fetch.assert_not_called()
+
+    def test_source_refresh_does_not_undo_send_claim_during_fetch(self):
+        week_id = "2026-03-09"
+        store = self.client.application.config["EMAILS_STORE"]
+        store.save_week(week_id, {"events": []})
+        store.approve_week(week_id, "reviewer")
+
+        def fetch(*args, **kwargs):
+            store.claim_week_send(week_id, "sender")
+            return []
+
+        with patch.object(weekly_ingest, "fetch_week_events", side_effect=fetch):
+            response = self.client.post(f"/api/emails/weeks/{week_id}/source-refresh")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(store.get_week(week_id).sent["sending"])
+
+    def test_production_source_check_uses_an_isolated_draft(self):
+        week_id = "2026-12-07"
+        app = self.client.application
+        app.config["EMAILS_AUTOMATION_KEY"] = "test-source-check"
+        path = f"/api/emails/automation/weeks/{week_id}/source-check"
+        self.assertEqual(self.client.get(path).status_code, 403)
+        with patch.object(weekly_ingest, "fetch_week_events", return_value=[]):
+            response = self.client.get(path, headers={"X-Automation-Key": "test-source-check"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.get_json()["audience_occurrences"]), {"middle-school", "upper-school"})
+        self.assertIsNone(app.config["EMAILS_STORE"].get_week(week_id))
+
     def test_signage_refresh_failure_does_not_blank_existing_day(self):
         self.client.application.config["EMAILS_AUTOMATION_KEY"] = "secret-key"
         failed_fetch = WeekEventsFetchResult(
@@ -1197,12 +1264,6 @@ class AppApiTests(unittest.TestCase):
             },
         )
         self.client.post("/api/emails/weeks/2026-03-09/approve", headers={"X-Email-Actor": "reviewer"})
-        self.client.post(
-            "/api/emails/weeks/2026-03-09/sent",
-            json={"state": "sending"},
-            headers={"X-Email-Actor": "sender-bot"},
-        )
-
         response = self.client.post("/api/emails/weeks/2026-03-09/source-refresh")
 
         self.assertEqual(response.status_code, 200)

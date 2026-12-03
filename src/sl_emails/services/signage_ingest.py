@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sl_emails.ingest.athletics_ical import fetch_athletics_calendars
@@ -63,16 +63,22 @@ def _coerce_fetch_result(fetch_result: Any) -> WeekEventsFetchResult:
 
 def fetch_signage_events(day_id: str) -> WeekEventsFetchResult:
     target_day = iso_to_date(day_id)
-    return fetch_week_events(
+    result = fetch_week_events(
         target_day,
         target_day,
         scrape_athletics_schedule=fetch_athletics_calendars,
         fetch_arts_events=fetch_arts_events,
         is_varsity_game=is_varsity_game,
     )
+    return replace(result, events=[
+        replace(event, time="TBA") if event.source == "athletics" and event.date < day_id else event
+        for event in result.events
+    ])
 
 
-def refresh_signage_day(store: SignageStore, day_id: str, *, actor: str = "system") -> SignageRefreshResult:
+def refresh_signage_day(
+    store: SignageStore, day_id: str, *, actor: str = "system", confirm_missing: bool = False
+) -> SignageRefreshResult:
     existing = store.get_day(day_id)
     fetch_result = _coerce_fetch_result(fetch_signage_events(day_id))
     if not fetch_result.ok:
@@ -82,6 +88,14 @@ def refresh_signage_day(store: SignageStore, day_id: str, *, actor: str = "syste
         )
 
     events = fetch_result.events
+    if existing is not None and not confirm_missing:
+        previous = {event.metadata.get("occurrence_id") for event in existing.events if event.source == "athletics"} - {None, ""}
+        incoming = {event.metadata.get("occurrence_id") for event in events if event.source == "athletics"}
+        if missing := previous - incoming:
+            raise SignageSourceFetchError(
+                f"{len(missing)} games disappeared from the team feeds. Verify the changes before replacing the board.",
+                source_health=fetch_result.status_dicts(),
+            )
     action = "created" if existing is None else "refreshed"
     reason = "created_from_sources" if existing is None else "replaced_existing_snapshot"
     timestamp = utc_now_iso()
@@ -93,15 +107,18 @@ def refresh_signage_day(store: SignageStore, day_id: str, *, actor: str = "syste
             "source_summary": summary,
             "metadata": {
                 **(dict(existing.metadata) if existing else {}),
+                **({"scheduled_refresh_at": timestamp} if actor == "google-apps-script" else {}),
                 "ingest": {
                     "status": "success",
                     "action": action,
                     "reason": reason,
                     "actor": actor,
                     "occurred_at": timestamp,
+                    "source_health": fetch_result.status_dicts(),
                 },
             },
         },
+        expected=existing,
     )
     return SignageRefreshResult(
         day_id=day_id,
